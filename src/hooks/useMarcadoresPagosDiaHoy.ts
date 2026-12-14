@@ -18,15 +18,41 @@ import {
 } from "@/lib/colombia-day-bounds";
 import { TIPO_PAGO_PASA_MAS_TARDE } from "@/lib/pasa-mas-tarde-constants";
 
+export type LiquidadoHoy = {
+  prestamoId: string;
+  clienteId: string;
+  clienteNombre: string;
+  rutaId: string;
+  /** Total cobrado hoy en este préstamo (suma de cobros no anulados del día). */
+  montoCobradoHoy: number;
+};
+
 export type MarcadoresPagosDiaHoy = {
   noPagosHoy: { prestamoId: string }[];
   pasaMasTardeHoy: { prestamoId: string }[];
+  /** Préstamos que hoy recibieron un cobro que los dejó pagados en su totalidad. */
+  liquidadosHoy: LiquidadoHoy[];
 };
 
 const EMPTY_MARCADORES: MarcadoresPagosDiaHoy = {
   noPagosHoy: [],
   pasaMasTardeHoy: [],
+  liquidadosHoy: [],
 };
+
+function strField(d: Record<string, unknown>, key: string): string {
+  const v = d[key];
+  return typeof v === "string" ? v.trim() : "";
+}
+
+/** Un cobro que cerró el préstamo: estado posterior «pagado» o saldo posterior en 0. */
+function esCobroQueLiquida(d: Record<string, unknown>): boolean {
+  if (d.estadoPrestamoDespues === "pagado") return true;
+  if (d.estadoPrestamoDespues === undefined && typeof d.saldoPendienteDespues === "number") {
+    return d.saldoPendienteDespues <= 0;
+  }
+  return false;
+}
 
 function prestamoIdFromDoc(
   data: Record<string, unknown>,
@@ -138,6 +164,8 @@ export function useMarcadoresPagosDiaHoy(
       if (cancelled) return;
       const noPagos: { prestamoId: string }[] = [];
       const pasaMasTarde: { prestamoId: string }[] = [];
+      const cobradoHoyPorPrestamo = new Map<string, number>();
+      const liquidadosPorPrestamo = new Map<string, LiquidadoHoy>();
       for (const doc of snap.docs) {
         const d = doc.data() as Record<string, unknown>;
         if (d.estado === "anulado") continue;
@@ -147,12 +175,39 @@ export function useMarcadoresPagosDiaHoy(
           noPagos.push({ prestamoId });
         } else if (d.tipo === TIPO_PAGO_PASA_MAS_TARDE) {
           pasaMasTarde.push({ prestamoId });
+        } else if (d.tipo === "pago" || d.tipo === undefined) {
+          const monto = typeof d.monto === "number" ? d.monto : 0;
+          cobradoHoyPorPrestamo.set(
+            prestamoId,
+            (cobradoHoyPorPrestamo.get(prestamoId) ?? 0) + monto
+          );
+          if (esCobroQueLiquida(d)) {
+            liquidadosPorPrestamo.set(prestamoId, {
+              prestamoId,
+              clienteId: strField(d, "clienteId"),
+              clienteNombre: strField(d, "clienteNombre"),
+              rutaId: strField(d, "rutaId"),
+              montoCobradoHoy: 0,
+            });
+          }
         }
       }
+      const liquidados: LiquidadoHoy[] = [];
+      liquidadosPorPrestamo.forEach((l) => {
+        if (!l.clienteId) return;
+        liquidados.push({
+          ...l,
+          montoCobradoHoy: Math.round((cobradoHoyPorPrestamo.get(l.prestamoId) ?? 0) * 100) / 100,
+        });
+      });
       loadedQueryKeyRef.current = queryKey;
       dispatch({
         type: "success",
-        marcadores: { noPagosHoy: noPagos, pasaMasTardeHoy: pasaMasTarde },
+        marcadores: {
+          noPagosHoy: noPagos,
+          pasaMasTardeHoy: pasaMasTarde,
+          liquidadosHoy: liquidados,
+        },
       });
     };
 

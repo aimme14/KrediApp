@@ -189,6 +189,11 @@ export interface ClienteRuta {
   pasaMasTardeHoy: boolean;
   /** Marcado moroso por el admin (señal en UI; distinto de alertas por no pago). */
   moroso: boolean;
+  /**
+   * True si hoy se cobró el préstamo y ese cobro lo dejó en saldo 0 (pagado en su totalidad).
+   * Estos ítems solo se muestran en el filtro «Liquidados»; `monto` es lo cobrado hoy.
+   */
+  liquidadoHoy?: boolean;
 }
 
 /** Grupo de ítems de ruta agrupados por cliente (una fila por cliente en la UI) */
