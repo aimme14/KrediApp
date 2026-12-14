@@ -22,6 +22,7 @@ export const FILTROS_RUTA_DIA: { id: FiltroRutaDia; label: string }[] = [
   { id: "pendientes", label: "Pendientes" },
   { id: "cobrados", label: "Cobrados" },
   { id: "morosos", label: "Morosos" },
+  { id: "liquidados", label: "Liquidados" },
 ];
 
 /** No refetch al volver a la pestaña si la última carga fue hace menos de esto. */
@@ -122,8 +123,14 @@ export function useRutaDia(): UseRutaDiaState {
     [clientesFiltrados]
   );
 
+  const clientesEnCobro = useMemo(
+    () => clientesRuta.filter((c) => !c.liquidadoHoy),
+    [clientesRuta]
+  );
+
   return {
-    clientes: clientesRuta,
+    /** Solo préstamos en cobro; los liquidados hoy se ven con el filtro «Liquidados». */
+    clientes: clientesEnCobro,
     filtro,
     setFiltro,
     busquedaNombre,

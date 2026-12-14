@@ -92,3 +92,61 @@ describe("pasa más tarde en ruta del día", () => {
     expect(compareClienteRutaPrioridad(a, b)).toBeLessThan(0);
   });
 });
+
+describe("filtro liquidados", () => {
+  const liquidado = {
+    prestamoId: "p9",
+    clienteId: "c1",
+    clienteNombre: "Ana",
+    rutaId: "r1",
+    montoCobradoHoy: 30_000,
+  };
+
+  it("arma la fila del préstamo liquidado hoy con lo cobrado", () => {
+    const rows = buildClientesRuta([cliente], [prestamo], {
+      noPagosHoy: [],
+      pasaMasTardeHoy: [],
+      liquidadosHoy: [liquidado],
+    });
+    const liq = filtrarClientesRuta(rows, "liquidados", "");
+    expect(liq).toHaveLength(1);
+    expect(liq[0]?.prestamoId).toBe("p9");
+    expect(liq[0]?.monto).toBe(30_000);
+    expect(liq[0]?.liquidadoHoy).toBe(true);
+  });
+
+  it("no mezcla liquidados en los demás filtros", () => {
+    const rows = buildClientesRuta([cliente], [prestamo], {
+      noPagosHoy: [],
+      pasaMasTardeHoy: [],
+      liquidadosHoy: [liquidado],
+    });
+    for (const f of ["todos", "pendientes", "cobrados", "morosos", "no_pago_hoy", "pasa_mas_tarde"] as const) {
+      expect(filtrarClientesRuta(rows, f, "").some((c) => c.liquidadoHoy)).toBe(false);
+    }
+  });
+
+  it("ignora un liquidado si el préstamo sigue activo (p. ej. cobro anulado)", () => {
+    const rows = buildClientesRuta([cliente], [prestamo], {
+      noPagosHoy: [],
+      pasaMasTardeHoy: [],
+      liquidadosHoy: [{ ...liquidado, prestamoId: "p1" }],
+    });
+    expect(filtrarClientesRuta(rows, "liquidados", "")).toHaveLength(0);
+  });
+
+  it("respeta el filtro por ruta usando la ruta del cobro", () => {
+    const rows = buildClientesRuta([cliente], [], {
+      noPagosHoy: [],
+      pasaMasTardeHoy: [],
+      liquidadosHoy: [liquidado],
+    });
+    const porPrestamo = new Map([["p9", "r1"]]);
+    expect(
+      filtrarClientesRuta(rows, "liquidados", "", { rutaId: "r1", rutaIdPorPrestamoId: porPrestamo })
+    ).toHaveLength(1);
+    expect(
+      filtrarClientesRuta(rows, "liquidados", "", { rutaId: "r2", rutaIdPorPrestamoId: porPrestamo, rutaIdPorClienteId: new Map([["c1", "r1"]]) })
+    ).toHaveLength(0);
+  });
+});

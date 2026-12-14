@@ -46,11 +46,23 @@ export type FiltroRutaDia =
   | "pendientes"
   | "pasa_mas_tarde"
   | "cobrados"
-  | "morosos";
+  | "morosos"
+  | "liquidados";
+
+export type LiquidadoCobroDiaHoy = {
+  prestamoId: string;
+  clienteId: string;
+  clienteNombre: string;
+  rutaId?: string;
+  /** Total cobrado hoy en ese préstamo. */
+  montoCobradoHoy: number;
+};
 
 export type MarcadoresCobroDiaHoy = {
   noPagosHoy: { prestamoId: string }[];
   pasaMasTardeHoy: { prestamoId: string }[];
+  /** Préstamos que hoy quedaron pagados en su totalidad con un cobro. */
+  liquidadosHoy?: LiquidadoCobroDiaHoy[];
 };
 
 /** Misma prioridad que `clientesFiltrados` para que el 1.er ítem del grupo = préstamo que abre Cobrar */
@@ -145,6 +157,40 @@ export function buildClientesRuta(
     });
   }
 
+  // Liquidados hoy: el préstamo ya no está activo, así que se arma la fila desde el cobro del día.
+  const liquidadosRaw = Array.isArray(marcadores) ? [] : marcadores.liquidadosHoy ?? [];
+  const idsEnCobro = new Set(prestamosPendientes.map((p) => p.id));
+  const liquidadosVistos = new Set<string>();
+  for (const l of liquidadosRaw) {
+    if (!l.prestamoId || !l.clienteId) continue;
+    if (idsEnCobro.has(l.prestamoId) || liquidadosVistos.has(l.prestamoId)) continue;
+    liquidadosVistos.add(l.prestamoId);
+    const c = mapClientesById.get(l.clienteId);
+    map.push({
+      cuotaId: l.prestamoId,
+      prestamoId: l.prestamoId,
+      clienteId: l.clienteId,
+      clienteNombre: c?.nombre ?? (l.clienteNombre || `Cliente ${l.clienteId.slice(0, 8)}`),
+      clienteDireccion: c?.direccion ?? "",
+      zona: c?.ubicacion ?? "",
+      monto: l.montoCobradoHoy,
+      fechaVencimiento: null,
+      estado: "pagado",
+      frecuencia: "",
+      numeroCuota: 1,
+      totalCuotas: 0,
+      diasVencidos: 0,
+      intentosFallidos: 0,
+      prioridad: 5,
+      visitado: visitados.has(l.clienteId),
+      cuotaPagadaHoy: true,
+      noPagoHoy: false,
+      pasaMasTardeHoy: false,
+      moroso: c?.moroso === true,
+      liquidadoHoy: true,
+    });
+  }
+
   return map;
 }
 
@@ -171,7 +217,15 @@ export function filtrarClientesRuta(
     });
   }
 
+  // Los liquidados hoy solo aparecen en su propio filtro; el resto trabaja con préstamos en cobro.
+  lista =
+    filtro === "liquidados"
+      ? lista.filter((c) => c.liquidadoHoy)
+      : lista.filter((c) => !c.liquidadoHoy);
+
   switch (filtro) {
+    case "liquidados":
+      break;
     case "no_pago_hoy":
       lista = lista.filter((c) => c.noPagoHoy);
       break;

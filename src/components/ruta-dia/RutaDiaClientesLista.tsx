@@ -58,7 +58,12 @@ function formatCurrency(value: number): string {
   });
 }
 
+function grupoLiquidado(grupo: ClienteRutaGrupo): boolean {
+  return grupo.items.length > 0 && grupo.items.every((i) => i.liquidadoHoy);
+}
+
 function getBadgeLabel(grupo: ClienteRutaGrupo): string {
+  if (grupoLiquidado(grupo)) return "Liquidado";
   const allCuotaPagadaHoy =
     grupo.items.length > 0 && grupo.items.every((i) => i.cuotaPagadaHoy);
   const tieneNoPagoHoy = grupo.items.some((i) => i.noPagoHoy);
@@ -155,6 +160,9 @@ export function RutaDiaClientesLista({
     const badgeLabel = getBadgeLabel(grupo);
     const semaforo = getSemaforo(grupo);
     const subtituloParts: string[] = [];
+    if (grupoLiquidado(grupo)) {
+      subtituloParts.push("Pagado en su totalidad hoy");
+    }
     if (grupo.cantidadPrestamos > 1) {
       subtituloParts.push(`${grupo.cantidadPrestamos} préstamos`);
     }
@@ -173,6 +181,7 @@ export function RutaDiaClientesLista({
             ? "alerta"
             : (grupo.items[0]?.estado?.toLowerCase() ?? "activo");
 
+    const liquidado = grupoLiquidado(grupo);
     const ariaMoroso = grupo.moroso
       ? " Cliente marcado como moroso por el administrador."
       : "";
@@ -185,11 +194,13 @@ export function RutaDiaClientesLista({
       <li
         key={grupo.clienteId}
         className={`ruta-dia-item ruta-dia-item-semaforo-${semaforo} ${grupo.visitado ? "ruta-dia-item-visitado" : ""} ${grupo.moroso ? "ruta-dia-item-moroso" : ""}${grupoPasaMasTarde(grupo) ? " ruta-dia-item-pasa-mas-tarde" : ""}`}
-        role="button"
-        tabIndex={0}
-        onClick={() => onSelectGrupo(grupo)}
-        onKeyDown={(e) => handleKeyDown(e, grupo)}
-        aria-label={`${grupo.clienteNombre}, ${getSemaforoLabel(semaforo)}. Saldo a cobrar ahora ${formatCurrency(grupo.items[0]?.monto ?? 0)}${grupo.cantidadPrestamos > 1 ? `; total ${grupo.cantidadPrestamos} préstamos ${formatCurrency(grupo.totalMonto)}` : ""}.${ariaMoroso} ${grupo.visitado ? "Visitado" : ""}`}
+        role={liquidado ? undefined : "button"}
+        tabIndex={liquidado ? undefined : 0}
+        onClick={liquidado ? undefined : () => onSelectGrupo(grupo)}
+        onKeyDown={liquidado ? undefined : (e) => handleKeyDown(e, grupo)}
+        aria-label={liquidado
+          ? `${grupo.clienteNombre}, préstamo liquidado hoy. Cobrado hoy ${formatCurrency(grupo.totalMonto)}.${grupo.cantidadPrestamos > 1 ? ` ${grupo.cantidadPrestamos} préstamos liquidados.` : ""}`
+          : `${grupo.clienteNombre}, ${getSemaforoLabel(semaforo)}. Saldo a cobrar ahora ${formatCurrency(grupo.items[0]?.monto ?? 0)}${grupo.cantidadPrestamos > 1 ? `; total ${grupo.cantidadPrestamos} préstamos ${formatCurrency(grupo.totalMonto)}` : ""}.${ariaMoroso} ${grupo.visitado ? "Visitado" : ""}`}
       >
         <span className="ruta-dia-semaforo-wrap" title={getSemaforoLabel(semaforo)} aria-hidden>
           <span className={`ruta-dia-semaforo ruta-dia-semaforo-${semaforo}`} />

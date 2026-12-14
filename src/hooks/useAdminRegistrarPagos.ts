@@ -50,15 +50,25 @@ export function useAdminRegistrarPagos() {
     [clientes]
   );
 
-  const rutaIdPorPrestamoId = useMemo(
-    () => new Map(prestamos.map((p) => [p.id, p.rutaId ?? ""])),
-    [prestamos]
-  );
+  const rutaIdPorPrestamoId = useMemo(() => {
+    const m = new Map(prestamos.map((p) => [p.id, p.rutaId ?? ""]));
+    // Los liquidados hoy ya no están en `prestamos` (solo activos): su ruta viene del cobro.
+    for (const l of marcadores.liquidadosHoy ?? []) {
+      if (l.rutaId && !m.has(l.prestamoId)) m.set(l.prestamoId, l.rutaId);
+    }
+    return m;
+  }, [prestamos, marcadores]);
 
   const clientesRuta = useMemo(() => {
     if (!isAdmin) return [];
     return buildClientesRuta(clientes, prestamos, marcadores);
   }, [isAdmin, clientes, prestamos, marcadores, visitadosBump]);
+
+  /** Solo préstamos en cobro (sin los liquidados hoy): base de conteos y del estado vacío. */
+  const clientesEnCobro = useMemo(
+    () => clientesRuta.filter((c) => !c.liquidadoHoy),
+    [clientesRuta]
+  );
 
   const clientesFiltrados = useMemo(
     () =>
@@ -108,16 +118,16 @@ export function useAdminRegistrarPagos() {
 
   const conteos = useMemo(
     () => ({
-      cobrados: clientesRuta.filter((c) => c.cuotaPagadaHoy).length,
-      noPagoHoy: clientesRuta.filter((c) => c.noPagoHoy).length,
-      pendientes: clientesRuta.filter((c) => !c.cuotaPagadaHoy && !c.noPagoHoy).length,
-      morosos: clientesRuta.filter((c) => c.moroso).length,
+      cobrados: clientesEnCobro.filter((c) => c.cuotaPagadaHoy).length,
+      noPagoHoy: clientesEnCobro.filter((c) => c.noPagoHoy).length,
+      pendientes: clientesEnCobro.filter((c) => !c.cuotaPagadaHoy && !c.noPagoHoy).length,
+      morosos: clientesEnCobro.filter((c) => c.moroso).length,
     }),
-    [clientesRuta]
+    [clientesEnCobro]
   );
 
   return {
-    clientes: clientesRuta,
+    clientes: clientesEnCobro,
     clientesFiltrados,
     clientesFiltradosGrouped,
     filtro,
