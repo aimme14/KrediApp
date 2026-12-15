@@ -7,6 +7,10 @@ import { useAdminDashboard } from "@/context/AdminDashboardContext";
 import { FILTROS_RUTA_DIA } from "@/hooks/useRutaDia";
 import { useAdminRegistrarPagos } from "@/hooks/useAdminRegistrarPagos";
 import { RutaDiaClientesLista } from "@/components/ruta-dia/RutaDiaClientesLista";
+import {
+  HistorialPagosClienteModal,
+  type ClienteHistorialRef,
+} from "@/components/admin/HistorialPagosClienteModal";
 import { RutaDiaConteosResumen } from "@/components/ruta-dia/RutaDiaConteosResumen";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 import type { ClienteRutaGrupo } from "@/types/finanzas";
@@ -16,6 +20,7 @@ export default function RegistrarPagosAdminPageContent() {
   const router = useRouter();
   const { rutas } = useAdminDashboard();
   const [filtroExpandido, setFiltroExpandido] = useState(false);
+  const [clienteHistorial, setClienteHistorial] = useState<ClienteHistorialRef | null>(null);
 
   const {
     clientes,
@@ -50,6 +55,16 @@ export default function RegistrarPagosAdminPageContent() {
     },
     [markVisitado, router]
   );
+
+  const handleVerHistorial = useCallback((grupo: ClienteRutaGrupo) => {
+    setClienteHistorial({
+      id: grupo.clienteId,
+      nombre: grupo.clienteNombre,
+      prestamosLiquidadosIds: grupo.items.map((i) => i.prestamoId),
+    });
+  }, []);
+
+  const cerrarHistorial = useCallback(() => setClienteHistorial(null), []);
 
   if (!profile || !isAdminPanelRole(profile.role)) return null;
 
@@ -204,7 +219,13 @@ export default function RegistrarPagosAdminPageContent() {
         filtroLabel={filtroLabel}
         emptySinClientesMsg="No hay préstamos activos para cobrar."
         onSelectGrupo={handleClickCliente}
+        onVerHistorial={handleVerHistorial}
       />
+
+      {/* Se monta solo al pulsar «Historial»: ahí consulta la caché o el servidor. */}
+      {clienteHistorial && (
+        <HistorialPagosClienteModal cliente={clienteHistorial} onCerrar={cerrarHistorial} />
+      )}
     </div>
   );
 }

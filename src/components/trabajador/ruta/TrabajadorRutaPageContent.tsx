@@ -8,6 +8,10 @@ import { useTrabajadorCajaDia } from "@/context/TrabajadorCajaDiaContext";
 import { useRuta } from "@/hooks/useRuta";
 import { FILTROS_RUTA_DIA, useRutaDia } from "@/hooks/useRutaDia";
 import { RutaDiaClientesLista } from "@/components/ruta-dia/RutaDiaClientesLista";
+import {
+  HistorialPagosClienteModal,
+  type ClienteHistorialRef,
+} from "@/components/admin/HistorialPagosClienteModal";
 import { RutaDiaConteosResumen } from "@/components/ruta-dia/RutaDiaConteosResumen";
 import type { ClienteRutaGrupo } from "@/types/finanzas";
 
@@ -25,6 +29,7 @@ export default function TrabajadorRutaPageContent() {
   const { loading: loadingCajaDelDia, tuCajaActual } = useTrabajadorCajaDia();
   const cajaActual = tuCajaActual ?? 0;
   const [filtroExpandido, setFiltroExpandido] = useState(false);
+  const [clienteHistorial, setClienteHistorial] = useState<ClienteHistorialRef | null>(null);
 
   const {
     ruta,
@@ -65,6 +70,16 @@ export default function TrabajadorRutaPageContent() {
     },
     [markVisitado, router]
   );
+
+  const handleVerHistorial = useCallback((grupo: ClienteRutaGrupo) => {
+    setClienteHistorial({
+      id: grupo.clienteId,
+      nombre: grupo.clienteNombre,
+      prestamosLiquidadosIds: grupo.items.map((i) => i.prestamoId),
+    });
+  }, []);
+
+  const cerrarHistorial = useCallback(() => setClienteHistorial(null), []);
 
   if (!profile || profile.role !== "trabajador") return null;
 
@@ -220,7 +235,13 @@ export default function TrabajadorRutaPageContent() {
         filtroLabel={filtroLabel}
         emptySinClientesMsg="No tienes clientes en tu ruta."
         onSelectGrupo={handleClickCliente}
+        onVerHistorial={handleVerHistorial}
       />
+
+      {/* Se monta solo al pulsar «Historial»: ahí consulta la caché o el servidor. */}
+      {clienteHistorial && (
+        <HistorialPagosClienteModal cliente={clienteHistorial} onCerrar={cerrarHistorial} />
+      )}
     </div>
   );
 }

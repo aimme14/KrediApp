@@ -41,6 +41,19 @@ export function getHistorialPagosCache(
   }
 }
 
+/**
+ * True si el historial ya refleja la liquidación de esos préstamos. Uno guardado
+ * antes del cobro final los tiene aún activos y le falta ese cobro.
+ */
+export function historialIncluyeLiquidacion(
+  pagos: PagoHistorialClienteItem[],
+  prestamoIds: string[]
+): boolean {
+  return prestamoIds.every((id) =>
+    pagos.some((p) => p.prestamoId === id && p.prestamoEstado === "pagado")
+  );
+}
+
 /** Guarda (o reemplaza) el historial del cliente en la caché local. */
 export function setHistorialPagosCache(
   clienteId: string,

@@ -12,6 +12,7 @@ import {
   getHistorialPagosCache,
   setHistorialPagosCache,
   clearHistorialPagosCache,
+  historialIncluyeLiquidacion,
 } from "@/lib/historial-pagos-cache";
 import { MOTIVOS_NO_PAGO, formatCurrencyCobro } from "@/lib/cobrar-utils";
 
@@ -20,6 +21,8 @@ export type ClienteHistorialRef = {
   id: string;
   nombre: string;
   codigo?: string | null;
+  /** Préstamos ya liquidados: una caché anterior a su liquidación se descarta. */
+  prestamosLiquidadosIds?: string[];
 };
 
 /** Fecha legible para el historial de pagos (o "—" si no hay fecha). */
@@ -70,7 +73,10 @@ export function HistorialPagosClienteModal({
       if (!user) return;
       if (!forzar) {
         const cache = getHistorialPagosCache(cliente.id);
-        if (cache) {
+        if (
+          cache &&
+          historialIncluyeLiquidacion(cache, cliente.prestamosLiquidadosIds ?? [])
+        ) {
           setPagos(cache);
           setDesdeCache(true);
           setError(null);
@@ -98,7 +104,7 @@ export function HistorialPagosClienteModal({
         setLoading(false);
       }
     },
-    [user, online, cliente.id]
+    [user, online, cliente.id, cliente.prestamosLiquidadosIds]
   );
 
   useEffect(() => {
