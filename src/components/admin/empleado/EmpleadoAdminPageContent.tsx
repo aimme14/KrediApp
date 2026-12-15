@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { useAuth } from "@/context/AuthContext";
@@ -57,7 +58,7 @@ export default function EmpleadoAdminPageContent() {
     if (!profile || !user) return;
     const [list, token] = await Promise.all([
       listUsersByCreator(profile.uid, "trabajador"),
-      user.getIdToken(),
+      obtenerToken(user),
     ]);
     setTrabajadores(list);
     const [libres, todas] = await Promise.all([
@@ -172,7 +173,7 @@ export default function EmpleadoAdminPageContent() {
     setEditError(null);
     setSavingEdit(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await updateEmpleado(token, empleadoEditando.uid, {
         displayName: editNombre.trim(),
         lugar: editUbicacion.trim(),

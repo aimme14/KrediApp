@@ -1,11 +1,13 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -22,6 +24,9 @@ import { getCajaAdmin } from "@/lib/empresa-api";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 import { computeCapitalRutaFromRutaFields } from "@/lib/capital-formulas";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
+import { agregarFaltantes, conCajas, rutaDesde, vigentes } from "@/lib/offline/overlay";
+import { recordarDatos } from "@/lib/offline/referencia";
+import { useCola, useDeltasCaja } from "@/lib/offline/usar";
 
 export type AdminRutaLive = RutaItem & {
   capitalRuta: number;
@@ -65,19 +70,27 @@ export function AdminDashboardProvider({ children }: { children: ReactNode }) {
   const [empleadosPorRuta, setEmpleadosPorRuta] = useState<Map<string, AdminEmpleadoLive[]>>(
     () => new Map()
   );
-  const [cajaAdmin, setCajaAdmin] = useState(0);
+  const { operaciones } = useCola();
+  const deltas = useDeltasCaja();
+  const deltasRef = useRef(deltas);
+  deltasRef.current = deltas;
+  const [cajaServidor, setCajaAdmin] = useState(0);
+  const cajaAdmin = Math.round((cajaServidor + deltas.admin) * 100) / 100;
   const [totalClientes, setTotalClientes] = useState(0);
   const [totalMorosos, setTotalMorosos] = useState(0);
   const [totalPrestamosActivos, setTotalPrestamosActivos] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  /** El documento en vivo manda; la API solo cubre hasta que llega. */
+  const cajaEnVivoRef = useRef(false);
   const refreshCaja = useCallback(async () => {
+    if (cajaEnVivoRef.current) return;
     if (!user || !isAdminPanelRole(profile?.role)) return;
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const caja = await getCajaAdmin(token);
-      setCajaAdmin(caja);
+      if (!cajaEnVivoRef.current) setCajaAdmin(caja - deltasRef.current.admin);
     } catch (e) {
       console.warn("[AdminDashboardContext] Error al cargar cajaAdmin:", e);
     }
@@ -169,7 +182,24 @@ export function AdminDashboardProvider({ children }: { children: ReactNode }) {
   }, [user?.uid, profile?.role, profile?.empresaId, refreshCaja, subscriptionsReady]);
 
   /** Contador de gastos por ruta: solo `ruta.gastos` (se reinicia al cerrar periodo). */
-  const rutas = rutasBase;
+  const rutas = useMemo(() => {
+    const ops = vigentes(operaciones, Infinity);
+    if (ops.length === 0) return rutasBase;
+    const nuevas = ops
+      .filter((o) => o.tipo === "crear_ruta")
+      .map((o) => {
+        const r = rutaDesde(o);
+        return { ...r, capitalRuta: r.capitalTotal } as unknown as AdminRutaLive;
+      });
+    return conCajas(
+      agregarFaltantes(rutasBase, nuevas) as (AdminRutaLive & Record<string, unknown>)[],
+      ops.filter((o) => o.tipo !== "crear_ruta")
+    ) as AdminRutaLive[];
+  }, [rutasBase, operaciones]);
+
+  useEffect(() => {
+    recordarDatos({ rutas: rutas.map((r) => ({ id: r.id, nombre: r.nombre })) });
+  }, [rutas]);
 
   useEffect(() => {
     if (!subscriptionsReady || !db || !user || !profile || !isAdminPanelRole(profile.role) || !profile.empresaId) {
@@ -201,6 +231,7 @@ export function AdminDashboardProvider({ children }: { children: ReactNode }) {
           return;
         }
         const d = snap.data() as Record<string, unknown>;
+        cajaEnVivoRef.current = true;
         setCajaAdmin(typeof d.cajaAdmin === "number" ? d.cajaAdmin : 0);
         setGastosAdminPeriodo(typeof d.gastosAdmin === "number" ? d.gastosAdmin : 0);
         setTotalClientes(typeof d.totalClientes === "number" ? d.totalClientes : 0);

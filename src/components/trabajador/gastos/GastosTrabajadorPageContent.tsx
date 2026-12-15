@@ -1,5 +1,8 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
+import { aplicarAGastos } from "@/lib/offline/overlay";
+import { useOperacionesEnVivo } from "@/lib/offline/usar";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { collection, query, where, orderBy, onSnapshot } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
@@ -19,7 +22,6 @@ import {
 } from "@/lib/colombia-day-bounds";
 import { filtrarGastosPorPeriodo, type GastosPeriodoVista } from "@/lib/gastos-periodo-filter";
 import { GastosPeriodoFilter, mensajeGastosVaciosPeriodo } from "@/components/GastosPeriodoFilter";
-import { OFFLINE_MSG, useOnline } from "@/hooks/useOnline";
 import dynamic from "next/dynamic";
 
 const ModalConfirmar = dynamic(
@@ -128,8 +130,12 @@ function CloseIcon() {
 export default function GastosTrabajadorPageContent() {
   const { user, profile } = useAuth();
   const { refresh: refreshCajaDia } = useTrabajadorCajaDia();
-  const online = useOnline();
-  const [gastos, setGastos] = useState<GastoItem[]>([]);
+  const [gastosServidor, setGastos] = useState<GastoItem[]>([]);
+  const operaciones = useOperacionesEnVivo();
+  const gastos = useMemo(
+    () => aplicarAGastos(gastosServidor, operaciones, (g) => g),
+    [gastosServidor, operaciones]
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -299,10 +305,6 @@ export default function GastosTrabajadorPageContent() {
 
   const handleRevisarGasto = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !profile) return;
     const montoNum = interiorDecimalCOPToNumber(monto);
     if (isNaN(montoNum) || montoNum <= 0) {
@@ -326,10 +328,6 @@ export default function GastosTrabajadorPageContent() {
   };
 
   const handleEjecutarGasto = async (data: PendingGastoData) => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !profile) return;
     setError(null);
     setCreating(true);
@@ -344,7 +342,7 @@ export default function GastosTrabajadorPageContent() {
           maxSizeMB: 2,
         });
       }
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await createGasto(token, {
         descripcion: data.motivo,
         monto: data.monto,
@@ -504,7 +502,7 @@ export default function GastosTrabajadorPageContent() {
             {error && <p className="error-msg" role="alert">{error}</p>}
             <p className="form-required-hint" aria-hidden>* Campos requeridos</p>
             <div className="gastos-form-actions">
-              <button type="submit" className="btn btn-primary" disabled={creating || showModalGasto || !online} aria-busy={creating}>
+              <button type="submit" className="btn btn-primary" disabled={creating || showModalGasto} aria-busy={creating}>
                 Registrar gasto
               </button>
               <button type="button" className="btn btn-secondary" onClick={() => setShowForm(false)} aria-label="Cancelar y cerrar formulario">
@@ -633,7 +631,6 @@ export default function GastosTrabajadorPageContent() {
           titulo="Confirmar gasto"
           labelConfirmar="Sí, registrar gasto"
           confirmando={creating}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarGastoMarcado}
           onConfirmacionMarcadaChange={setConfirmarGastoMarcado}
           labelConfirmacion={

@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { listClientes, type ClienteItem } from "@/lib/empresa-api";
@@ -12,7 +13,7 @@ export default function ClienteMorosoTrabajadorPage() {
 
   useEffect(() => {
     if (!user) return;
-    user.getIdToken().then((token) => {
+    obtenerToken(user).then((token) => {
       listClientes(token, undefined, { moroso: true })
         .then(setMorosos)
         .catch((e) => setError(e instanceof Error ? e.message : "Error al cargar"))

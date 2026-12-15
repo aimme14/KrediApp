@@ -1,5 +1,7 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
+import { buscarOperacion } from "@/lib/offline/cola";
 import { useState, useEffect, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams, usePathname, useRouter } from "next/navigation";
@@ -26,7 +28,6 @@ import {
   formatMontoDecimalCOPDisplay,
   interiorDecimalCOPToNumber,
 } from "@/lib/monto-input-es";
-import { OFFLINE_MSG, useOnline } from "@/hooks/useOnline";
 import { labelEstadoPrestamo, normalizeEstadoPrestamo } from "@/lib/prestamo-estado";
 import { round2 } from "@/lib/ruta-financiera-compute";
 import {
@@ -109,7 +110,6 @@ function CobrarClientePageContent() {
     refresh: refreshLista,
   } = useTrabajadorLista();
   const { refresh: refreshCajaDia } = useTrabajadorCajaDia();
-  const online = useOnline();
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -218,7 +218,7 @@ function CobrarClientePageContent() {
   useEffect(() => {
     if (!user || !prestamoId) return;
     let cancelled = false;
-    user.getIdToken().then((token) => {
+    obtenerToken(user).then((token) => {
       listPagos(token, prestamoId)
         .then((pagos) => { if (!cancelled) setUltimosPagos(pagos); })
         .catch(() => { if (!cancelled) setUltimosPagos([]); });
@@ -262,6 +262,11 @@ function CobrarClientePageContent() {
       return;
     }
 
+    // Lo que ya está en la cola se envía solo: no hay nada que recuperar.
+    const enCola = (key?: string) => !!key && !!buscarOperacion(key);
+    if (enCola(getCobroSnapshot(prestamoId, user.uid)?.key)) clearCobroSnapshot(prestamoId, user.uid);
+    if (enCola(getNoPagoSnapshot(prestamoId, user.uid)?.key)) clearNoPagoSnapshot(prestamoId, user.uid);
+
     const cobroSnap = getCobroSnapshot(prestamoId, user.uid);
     const noPagoSnap = getNoPagoSnapshot(prestamoId, user.uid);
 
@@ -278,7 +283,7 @@ function CobrarClientePageContent() {
     let cancelled = false;
     void (async () => {
       try {
-        const token = await user.getIdToken();
+        const token = await obtenerToken(user);
 
         if (tieneCobroSnap) {
           // Recovery de cobro
@@ -416,11 +421,18 @@ function CobrarClientePageContent() {
 
   const pagoHoy = useMemo(() => {
     const fechaHoy = fechaDiaColombiaHoy();
+    // Sin historial a mano (sin conexión) queda la fecha del último pago.
+    if (
+      ultimosPagos.length === 0 &&
+      fechaDiaCalendarioDesdeISO(prestamo?.ultimoPagoFecha ?? null) === fechaHoy
+    ) {
+      return true;
+    }
     return ultimosPagos.some((p) => {
       if (p.tipo !== "pago" || !p.fecha) return false;
       return fechaDiaCalendarioDesdeISO(p.fecha) === fechaHoy;
     });
-  }, [ultimosPagos]);
+  }, [ultimosPagos, prestamo?.ultimoPagoFecha]);
 
   const setEvidencia = (file: File | null) => {
     setEvidenciaFile(file);
@@ -440,10 +452,6 @@ function CobrarClientePageContent() {
 
   const handleRevisarCobro = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !prestamo || !puedeConfirmar || !profile) return;
     if (!clienteCobro) {
       setError("Cliente no encontrado");
@@ -463,10 +471,6 @@ function CobrarClientePageContent() {
   };
 
   const handleEjecutarCobro = async () => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !prestamo || !puedeConfirmar || !profile || !prestamoId) return;
     const prestamoAlCobrar = prestamo;
     const clienteAlCobrar = clienteCobro;
@@ -484,7 +488,8 @@ function CobrarClientePageContent() {
 
     const idempotencyKey = (() => {
       const existing = getCobroSnapshot(prestamoId, user.uid);
-      if (existing?.prestamoId === prestamoId) return existing.key;
+      // Una clave que ya está en la cola es de otro cobro: reutilizarla lo perdería.
+      if (existing?.prestamoId === prestamoId && !buscarOperacion(existing.key)) return existing.key;
       return crypto.randomUUID();
     })();
 
@@ -512,7 +517,7 @@ function CobrarClientePageContent() {
             })
           : "";
       setSubmitStatus("Registrando pago…");
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const nombreRegistro = profile.displayName ?? profile.email ?? "";
       const res = await registrarPago(token, prestamoAlCobrar.id, {
         monto: montoAplicarCobro,
@@ -572,20 +577,12 @@ function CobrarClientePageContent() {
   };
 
   const handleRevisarNoPago = () => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!motivoNoPago || !user || !prestamoId || !profile) return;
     setError(null);
     setShowModalNoPago(true);
   };
 
   const handleRevisarPerdida = () => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!motivoPerdida || !user || !prestamoId || !profile || !prestamo) return;
     if ((prestamo.saldoPendiente ?? 0) <= 0) {
       setError("No hay saldo pendiente para registrar la pérdida");
@@ -596,10 +593,6 @@ function CobrarClientePageContent() {
   };
 
   const handleEjecutarNoPago = async () => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!motivoNoPago || !user || !prestamoId || !profile) return;
     setSubmittingNoPago(true);
     setError(null);
@@ -607,13 +600,13 @@ function CobrarClientePageContent() {
     // Reutiliza key existente (reintento en misma sesión) o genera una nueva
     const noPagoKey = (() => {
       const existing = getNoPagoSnapshot(prestamoId, user.uid);
-      if (existing?.prestamoId === prestamoId) return existing.key;
+      if (existing?.prestamoId === prestamoId && !buscarOperacion(existing.key)) return existing.key;
       return crypto.randomUUID();
     })();
     setNoPagoSnapshot({ key: noPagoKey, prestamoId, motivoNoPago }, user.uid);
 
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const nombreRegistro = profile.displayName ?? profile.email ?? "";
       await registrarNoPago(token, prestamoId, {
         motivoNoPago,
@@ -646,16 +639,12 @@ function CobrarClientePageContent() {
   };
 
   const handlePasaMasTarde = async () => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !prestamoId || !profile) return;
     setSubmittingPasaMasTarde(true);
     setError(null);
     const idempotencyKey = crypto.randomUUID();
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const nombreRegistro = profile.displayName ?? profile.email ?? "";
       await registrarPasaMasTarde(token, prestamoId, {
         registradoPorUid: user.uid,
@@ -673,10 +662,6 @@ function CobrarClientePageContent() {
   };
 
   const handleEjecutarPerdida = async () => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!motivoPerdida || !user || !prestamoId || !profile || !prestamo) return;
     const montoPerdida = prestamo.saldoPendiente ?? 0;
     if (montoPerdida <= 0) {
@@ -686,7 +671,7 @@ function CobrarClientePageContent() {
     setSubmittingPerdida(true);
     setError(null);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const nombreRegistro = profile.displayName ?? profile.email ?? "";
       await registrarPerdida(token, prestamoId, {
         monto: montoPerdida,
@@ -828,7 +813,6 @@ function CobrarClientePageContent() {
         motivoNoPago={motivoNoPago}
         notaNoPago={notaNoPago}
         error={error}
-        online={online}
         submittingNoPago={submittingNoPago}
         showModalNoPago={showModalNoPago}
         onMotivoChange={setMotivoNoPago}
@@ -853,7 +837,6 @@ function CobrarClientePageContent() {
         notaPerdida={notaPerdida}
         desglosePerdida={desglosePerdida}
         error={error}
-        online={online}
         submittingPerdida={submittingPerdida}
         showModalPerdida={showModalPerdida}
         onMotivoChange={setMotivoPerdida}
@@ -882,7 +865,6 @@ function CobrarClientePageContent() {
             <button
               type="button"
               className="btn btn-secondary cobrar-btn-perdida"
-              disabled={!online}
               onClick={() => {
                 setError(null);
                 setMotivoPerdida("");
@@ -1166,16 +1148,13 @@ function CobrarClientePageContent() {
 
 
         {error && <p className="error-msg">{error}</p>}
-        {!online && (
-          <p className="error-msg" role="alert">{OFFLINE_MSG}</p>
-        )}
 
         <div className="cobrar-actions cobrar-actions-triple">
           <button
             type="button"
             className="btn btn-secondary"
             onClick={() => setShowNoPago(true)}
-            disabled={!online || submittingPasaMasTarde}
+            disabled={submittingPasaMasTarde}
           >
             No pagó
           </button>
@@ -1183,14 +1162,14 @@ function CobrarClientePageContent() {
             type="button"
             className="btn btn-secondary cobrar-btn-pasa-mas-tarde"
             onClick={() => { void handlePasaMasTarde(); }}
-            disabled={!online || submitting || submittingPasaMasTarde || showModalCobro}
+            disabled={submitting || submittingPasaMasTarde || showModalCobro}
           >
             {submittingPasaMasTarde ? "Guardando…" : "Pasar más tarde"}
           </button>
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={!puedeConfirmar || submitting || showModalCobro || showModalYaPagoHoy || !online || submittingPasaMasTarde}
+            disabled={!puedeConfirmar || submitting || showModalCobro || showModalYaPagoHoy || submittingPasaMasTarde}
           >
             Confirmar cobro
           </button>
@@ -1202,7 +1181,6 @@ function CobrarClientePageContent() {
           titulo="Este cliente ya pagó hoy"
           labelConfirmar="Sí, registrar de todas formas"
           confirmando={false}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarYaPagoHoyMarcado}
           onConfirmacionMarcadaChange={setConfirmarYaPagoHoyMarcado}
           labelConfirmacion="Confirmo que revisé el historial y deseo registrar otro cobro hoy"
@@ -1232,7 +1210,6 @@ function CobrarClientePageContent() {
           titulo="Confirmar cobro"
           labelConfirmar="Sí, registrar cobro"
           confirmando={submitting}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarCobroMarcado}
           onConfirmacionMarcadaChange={setConfirmarCobroMarcado}
           labelConfirmacion={

@@ -1,5 +1,7 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
+import { useOperacionesEnVivo } from "@/lib/offline/usar";
 import { useState, useEffect } from "react";
 import { collection, query, where, onSnapshot, type DocumentData } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
@@ -11,7 +13,6 @@ import {
   type SolicitudEntregaReporteApi,
 } from "@/lib/empresa-api";
 import { resolverEstadoSolicitudesEmpleado } from "@/lib/resolver-estado-solicitudes-empleado";
-import { guardOfflineWrite, useOnline } from "@/hooks/useOnline";
 
 const MAX_COMENTARIO_REPORTE = 2000;
 
@@ -46,8 +47,8 @@ type EstadoUiSolicitud = "en_curso" | "rechazada" | "aprobada" | "sin_solicitud"
 
 export default function ResumenTrabajadorPageContent() {
   const { user, profile } = useAuth();
-  const online = useOnline();
   const { data: cajaDia, tuCajaActual } = useTrabajadorCajaDia();
+  const operaciones = useOperacionesEnVivo();
   const [entregando, setEntregando] = useState(false);
   const [modalEntregaAbierto, setModalEntregaAbierto] = useState(false);
   const [comentarioEntrega, setComentarioEntrega] = useState("");
@@ -85,8 +86,12 @@ export default function ResumenTrabajadorPageContent() {
   const { pendiente, ultimaRechazada, masReciente } =
     resolverEstadoSolicitudesEmpleado(paraResolver);
 
+  const entregaGuardada = operaciones.some(
+    (o) => o.tipo === "entregar_reporte" && o.estado === "pendiente"
+  );
+
   let estadoSolicitud: EstadoUiSolicitud = "sin_solicitud";
-  if (pendiente) estadoSolicitud = "en_curso";
+  if (pendiente || entregaGuardada) estadoSolicitud = "en_curso";
   else if (ultimaRechazada) estadoSolicitud = "rechazada";
   else if (masReciente?.estado === "aprobada") estadoSolicitud = "aprobada";
 
@@ -115,7 +120,6 @@ export default function ResumenTrabajadorPageContent() {
   };
 
   const handleConfirmarEntrega = async () => {
-    if (!guardOfflineWrite(online, setErrReporte)) return;
     if (!user) return;
     if (comentarioEntrega.length > MAX_COMENTARIO_REPORTE) {
       setErrReporte(`El comentario no puede superar ${MAX_COMENTARIO_REPORTE} caracteres`);
@@ -125,7 +129,7 @@ export default function ResumenTrabajadorPageContent() {
     setMsgReporte(null);
     setEntregando(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const r = await solicitarEntregaReporteDia(token, {
         comentario: comentarioEntrega.trim(),
       });
@@ -273,7 +277,7 @@ export default function ResumenTrabajadorPageContent() {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={entregando || estadoSolicitud === "en_curso" || !online}
+          disabled={entregando || estadoSolicitud === "en_curso"}
           title={btnTitle}
           onClick={() => {
             setModalEntregaAbierto(true);
@@ -334,7 +338,7 @@ export default function ResumenTrabajadorPageContent() {
                 type="button"
                 className="btn btn-secondary"
                 onClick={cerrarModalEntrega}
-                disabled={entregando || !online}
+                disabled={entregando}
               >
                 Cancelar
               </button>
@@ -342,7 +346,7 @@ export default function ResumenTrabajadorPageContent() {
                 type="button"
                 className="btn btn-primary"
                 onClick={() => void handleConfirmarEntrega()}
-                disabled={entregando || !online}
+                disabled={entregando}
               >
                 {entregando ? "Enviando…" : "Enviar solicitud"}
               </button>

@@ -1,5 +1,7 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
+import { useCola } from "@/lib/offline/usar";
 import { useState, useMemo, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { collection, doc, query, where, onSnapshot, limit } from "firebase/firestore";
@@ -41,7 +43,6 @@ import { labelEstadoPrestamo } from "@/lib/prestamo-estado";
 import { sugerirFechaFinalYmd, formatFechaFinalDisplay, DIAS_COBRO_MODO_DEFAULT, DIAS_COBRO_MODO_OPTIONS, labelDiasCobroModo } from "@/lib/prestamo-fecha-final";
 import { fechaDiaColombiaHoy } from "@/lib/colombia-day-bounds";
 import type { DiasCobroModo } from "@/types/firestore";
-import { OFFLINE_MSG, useOnline } from "@/hooks/useOnline";
 
 const MODALIDADES = [
   { value: "diario", label: "Diario" },
@@ -90,8 +91,16 @@ export default function PrestamoTrabajadorPageContent() {
     error: listaError,
   } = useTrabajadorLista();
   const { cajaEmpleadoRT, data: cajaDia } = useTrabajadorCajaDia();
-  const cajaEmpleado = cajaEmpleadoRT ?? cajaDia?.cajaEmpleado ?? 0;
-  const online = useOnline();
+  const { operaciones } = useCola();
+  /** Préstamos guardados sin enviar: esa plata ya está comprometida. */
+  const comprometido = useMemo(
+    () =>
+      operaciones
+        .filter((o) => o.tipo === "solicitar_prestamo" && o.estado === "pendiente")
+        .reduce((s, o) => s + (o.contexto.monto ?? 0), 0),
+    [operaciones]
+  );
+  const cajaEmpleado = (cajaEmpleadoRT ?? cajaDia?.cajaEmpleado ?? 0) - comprometido;
   const MONTO_MAX = cajaEmpleado > 0 ? cajaEmpleado : 50_000_000;
   const [error, setError] = useState<string | null>(null);
   const [clienteId, setClienteId] = useState("");
@@ -245,7 +254,7 @@ export default function PrestamoTrabajadorPageContent() {
     setHistorialClienteLoading(true);
     void (async () => {
       try {
-        const token = await user.getIdToken();
+        const token = await obtenerToken(user);
         const rows = await listUltimosPrestamosCliente(token, clienteId.trim());
         if (!cancelled) setHistorialCliente(rows);
       } catch {
@@ -276,7 +285,7 @@ export default function PrestamoTrabajadorPageContent() {
 
     void (async () => {
       try {
-        const token = await user.getIdToken();
+        const token = await obtenerToken(user);
         const ev = await evaluarAprobacionPrestamoEmpleado(
           token,
           clienteId.trim(),
@@ -297,10 +306,6 @@ export default function PrestamoTrabajadorPageContent() {
 
   const handleRevisarPrestamo = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user) return;
     const montoNum = interiorDecimalCOPToNumber(monto);
     const nCuotas = Math.max(1, parseInt(numeroCuotas, 10) || 1);
@@ -345,10 +350,6 @@ export default function PrestamoTrabajadorPageContent() {
   };
 
   const handleEjecutarPrestamo = async () => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user) return;
     const montoNum = interiorDecimalCOPToNumber(monto);
     if (
@@ -364,7 +365,7 @@ export default function PrestamoTrabajadorPageContent() {
     setExitoCreacion(null);
     setCreating(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const resultado = await solicitarPrestamoEmpleado(token, {
         clienteId: clienteId.trim(),
         monto: montoNum,
@@ -388,7 +389,7 @@ export default function PrestamoTrabajadorPageContent() {
       setConfirmarPrestamoMarcado(false);
       setMontoConfirmacionModal("");
       setShowCreateForm(false);
-      if (resultado.tipo === "prestamo_creado") {
+      if (resultado.tipo === "prestamo_creado" || resultado.pendienteDeEnvio) {
         setExitoCreacion(resultado.mensaje || "Préstamo creado correctamente.");
         setTimeout(() => setExitoCreacion(null), 10 * 60 * 1000);
       }
@@ -399,7 +400,14 @@ export default function PrestamoTrabajadorPageContent() {
     }
   };
 
-  const clientesSinPrestamo = clientes.filter((c) => !c.prestamo_activo && !c.moroso);
+  const conSolicitudGuardada = new Set(
+    operaciones
+      .filter((o) => o.tipo === "solicitar_prestamo" && o.estado === "pendiente")
+      .map((o) => o.contexto.clienteId)
+  );
+  const clientesSinPrestamo = clientes.filter(
+    (c) => !c.prestamo_activo && !c.moroso && !conSolicitudGuardada.has(c.id)
+  );
 
   const opcionesClientePrestamo = useMemo(
     () =>
@@ -903,7 +911,7 @@ export default function PrestamoTrabajadorPageContent() {
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={creating || showModalPrestamo || !online}
+            disabled={creating || showModalPrestamo}
             style={{ flexShrink: 0 }}
           >
             {requiereAprobacionAdmin ? "Solicitar aprobación" : "Crear préstamo"}
@@ -1079,7 +1087,6 @@ export default function PrestamoTrabajadorPageContent() {
           titulo={requiereAprobacionAdmin ? "Solicitar aprobación" : "Confirmar préstamo"}
           labelConfirmar={requiereAprobacionAdmin ? "Sí, solicitar" : "Sí, crear préstamo"}
           confirmando={creating}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarPrestamoMarcado}
           onConfirmacionMarcadaChange={setConfirmarPrestamoMarcado}
           montoEsperadoConfirmacion={montoNum}

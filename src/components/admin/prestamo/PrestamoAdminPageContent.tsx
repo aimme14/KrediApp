@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect, useCallback, useMemo, useRef, Fragment, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -48,7 +49,6 @@ import {
   PRESTAMO_ADMIN_CUOTAS_MAX,
   PRESTAMO_ADMIN_MODALIDADES,
 } from "@/lib/prestamo-admin-format";
-import { OFFLINE_MSG, useOnline } from "@/hooks/useOnline";
 import { useIsPhoneViewport } from "@/hooks/useIsPhoneViewport";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 import {
@@ -249,7 +249,6 @@ export default function PrestamoAdminPageContent() {
     error: listaError,
     refresh,
   } = useTrabajadorLista();
-  const online = useOnline();
   const isPhone = useIsPhoneViewport();
   const [error, setError] = useState<string | null>(null);
   const [rutaIdForm, setRutaIdForm] = useState("");
@@ -364,7 +363,7 @@ export default function PrestamoAdminPageContent() {
   const loadPeriodos = useCallback(() => {
     if (!user) return;
     setPeriodosLoading(true);
-    user.getIdToken().then((token) => {
+    obtenerToken(user).then((token) => {
       listPeriodosAdmin(token)
         .then(setPeriodos)
         .catch(() => setPeriodos([]))
@@ -408,10 +407,6 @@ export default function PrestamoAdminPageContent() {
 
   const handleSubmit = (e?: React.SyntheticEvent) => {
     e?.preventDefault();
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user) return;
     const montoNum = interiorDecimalCOPToNumber(monto);
     const nCuotas = Math.max(1, parseInt(numeroCuotas, 10) || 1);
@@ -466,10 +461,6 @@ export default function PrestamoAdminPageContent() {
   const handleEjecutarPrestamo = async () => {
     // Guard doble-clic: el modal deshabilita el botón, pero previene race conditions en el primer frame
     if (creating) return;
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !confirmarMontoAlto) return;
     const montoNum = interiorDecimalCOPToNumber(monto);
     if (
@@ -487,7 +478,7 @@ export default function PrestamoAdminPageContent() {
     setError(null);
     setCreating(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await createPrestamo(token, {
         clienteId: clienteId.trim(),
         monto: montoNum,
@@ -538,10 +529,6 @@ export default function PrestamoAdminPageContent() {
 
   const handleEliminarPrestamo = async () => {
     if (eliminando || !prestamoAEliminar) return;
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !confirmarEliminar) return;
 
     const idempotencyKey = prestamoEliminarKeyRef.current ?? crypto.randomUUID();
@@ -550,7 +537,7 @@ export default function PrestamoAdminPageContent() {
     setError(null);
     setEliminando(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await deletePrestamo(token, prestamoAEliminar.id, idempotencyKey);
       prestamoEliminarKeyRef.current = null;
       setPrestamoAEliminar(null);
@@ -784,7 +771,7 @@ export default function PrestamoAdminPageContent() {
     setHistorialClienteLoading(true);
     void (async () => {
       try {
-        const token = await user.getIdToken();
+        const token = await obtenerToken(user);
         const rows = await listUltimosPrestamosCliente(token, clienteId.trim());
         if (!cancelled) setHistorialCliente(rows);
       } catch {
@@ -912,7 +899,6 @@ export default function PrestamoAdminPageContent() {
           onConfirmarMontoAltoChange={setConfirmarMontoAlto}
           requiereConfirmarMonto={requiereConfirmarMonto}
           creating={creating}
-          online={online}
           onSubmit={() => handleSubmit()}
           onClose={cerrarFormularioCrear}
         />
@@ -1448,7 +1434,6 @@ export default function PrestamoAdminPageContent() {
           titulo="Confirmar préstamo"
           labelConfirmar="Sí, crear préstamo"
           confirmando={creating}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarModalPrestamo}
           onConfirmacionMarcadaChange={setConfirmarModalPrestamo}
           montoEsperadoConfirmacion={montoNum}
@@ -1514,7 +1499,6 @@ export default function PrestamoAdminPageContent() {
           titulo="Eliminar préstamo"
           labelConfirmar="Sí, eliminar préstamo"
           confirmando={eliminando}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarEliminar}
           onConfirmacionMarcadaChange={setConfirmarEliminar}
           labelConfirmacion={

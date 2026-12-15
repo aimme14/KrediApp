@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect } from "react";
 import { reauthenticateWithCredential, EmailAuthProvider } from "firebase/auth";
 import { useAuth } from "@/context/AuthContext";
@@ -74,7 +75,7 @@ export function ModalCuadrarCaja({
       await reauthenticateWithCredential(user, credential);
       passedReauth = true;
       onAfterReauth?.();
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const data = await setCapital(token, cajaObjetivo + sumaCapitalAdmins);
       onSuccess(data);
     } catch (e) {

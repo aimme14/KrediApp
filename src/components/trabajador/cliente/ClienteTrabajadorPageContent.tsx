@@ -1,14 +1,13 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { Fragment, useMemo, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useTrabajadorLista } from "@/context/TrabajadorListaContext";
 import { createCliente, formatClienteCodigoCorto } from "@/lib/empresa-api";
-import { guardOfflineWrite, useOnline } from "@/hooks/useOnline";
 
 export default function ClienteTrabajadorPageContent() {
   const { user, profile } = useAuth();
-  const online = useOnline();
   const {
     clientes,
     loading,
@@ -47,12 +46,11 @@ export default function ClienteTrabajadorPageContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!guardOfflineWrite(online, setError)) return;
     if (!user) return;
     setError(null);
     setCreating(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await createCliente(token, {
         nombre: nombre.trim(),
         ubicacion: ubicacion.trim() || undefined,
@@ -115,7 +113,7 @@ export default function ClienteTrabajadorPageContent() {
               <label>Cédula</label>
               <input type="text" value={cedula} onChange={(e) => setCedula(e.target.value)} placeholder="Sin puntos ni espacios" />
             </div>
-            <button type="submit" className="btn btn-primary" disabled={creating || !online}>
+            <button type="submit" className="btn btn-primary" disabled={creating}>
               {creating ? "Creando..." : "Crear cliente"}
             </button>
           </form>

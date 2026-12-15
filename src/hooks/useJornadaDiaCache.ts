@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { obtenerToken } from "@/lib/offline/token";
+import { useEffect, useMemo, useState } from "react";
+import { fetchConAuth } from "@/lib/offline/red";
+import { diaColombia, vigentes } from "@/lib/offline/overlay";
+import { useCola } from "@/lib/offline/usar";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/AuthContext";
@@ -22,7 +26,8 @@ function vistaDesdeFila(row: Record<string, unknown>): JornadaRutaVista | null {
  */
 export function useJornadaDiaCache() {
   const { user, profile } = useAuth();
-  const [porRuta, setPorRuta] = useState<Record<string, JornadaRutaVista>>({});
+  const { operaciones } = useCola();
+  const [porRutaServidor, setPorRuta] = useState<Record<string, JornadaRutaVista>>({});
   const [fechaDia, setFechaDia] = useState(() => fechaDiaColombiaHoy());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -72,11 +77,8 @@ export function useJornadaDiaCache() {
 
     void (async () => {
       try {
-        const token = await user.getIdToken();
-        const res = await fetch("/api/empresa/jornada-dia", {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(20_000),
-        });
+        const token = await obtenerToken(user);
+        const res = await fetchConAuth("/api/empresa/jornada-dia", token);
         const body = (await res.json().catch(() => ({}))) as {
           error?: string;
           fechaDia?: string;
@@ -135,6 +137,26 @@ export function useJornadaDiaCache() {
       for (const unsub of unsubs) unsub();
     };
   }, [user, profile?.empresaId, tick]);
+
+  /** Suma los cobros de hoy que siguen en el dispositivo. */
+  const porRuta = useMemo(() => {
+    const cobros = vigentes(operaciones, Infinity).filter(
+      (o) => o.tipo === "pago" && diaColombia(o.creadaEn) === fechaDia
+    );
+    if (cobros.length === 0) return porRutaServidor;
+    const out = { ...porRutaServidor };
+    for (const o of cobros) {
+      const r = out[o.contexto.rutaId ?? ""];
+      if (!r) continue;
+      const monto = o.contexto.monto ?? 0;
+      out[r.rutaId] = {
+        ...r,
+        montoRecogido: r.montoRecogido + monto,
+        montoRestante: Math.max(0, r.montoRestante - monto),
+      };
+    }
+    return out;
+  }, [porRutaServidor, operaciones, fechaDia]);
 
   return { porRuta, fechaDia, loading, error };
 }

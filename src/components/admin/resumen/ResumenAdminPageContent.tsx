@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -94,7 +95,7 @@ export default function ResumenAdminPageContent() {
   const loadPeriodos = useCallback(() => {
     if (!user) return;
     setPeriodosLoading(true);
-    user.getIdToken().then((token) => {
+    obtenerToken(user).then((token) => {
       listPeriodosAdmin(token)
         .then(setPeriodos)
         .catch(() => setPeriodos([]))
@@ -112,7 +113,7 @@ export default function ResumenAdminPageContent() {
     if (!user) return;
     setAbriendo(true);
     setError(null);
-    user.getIdToken().then((token) => {
+    obtenerToken(user).then((token) => {
       abrirPeriodoAdmin(token)
         .then(() => {
           loadPeriodos();
@@ -126,7 +127,7 @@ export default function ResumenAdminPageContent() {
     if (!user) return;
     setCerrando(true);
     setError(null);
-    user.getIdToken().then((token) => {
+    obtenerToken(user).then((token) => {
       cerrarPeriodoAdmin(token)
         .then(() => {
           loadPeriodos();
@@ -142,7 +143,7 @@ export default function ResumenAdminPageContent() {
   const handleVerDetalle = (id: string) => {
     if (!user) return;
     setDetalleLoading(true);
-    user.getIdToken().then((token) => {
+    obtenerToken(user).then((token) => {
       getPeriodoAdmin(token, id)
         .then(setDetalle)
         .catch((e) => setError(e instanceof Error ? e.message : "Error al cargar detalle"))
@@ -154,7 +155,7 @@ export default function ResumenAdminPageContent() {
     if (!user) return;
     setPdfLoadingId(id);
     setError(null);
-    user.getIdToken().then((token) => {
+    obtenerToken(user).then((token) => {
       downloadPeriodoAdminPdf(token, id)
         .catch((e) => setError(e instanceof Error ? e.message : "Error al descargar PDF"))
         .finally(() => setPdfLoadingId(null));

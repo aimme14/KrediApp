@@ -3,6 +3,7 @@
  * Requiere el token de Firebase para autorización.
  */
 
+import { fetchConAuth } from "@/lib/offline/red";
 import { isPrestamoCerrado, normalizeEstadoPrestamo } from "@/lib/prestamo-estado";
 
 /**
@@ -179,20 +180,8 @@ export type PagoItem = {
   registradoPorNombre: string | null;
 };
 
-async function fetchWithAuth(
-  url: string,
-  token: string,
-  options: RequestInit = {}
-): Promise<Response> {
-  return fetch(url, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  });
-}
+/** Con o sin conexión: ver `src/lib/offline/red.ts`. */
+const fetchWithAuth = fetchConAuth;
 
 /** Evita el error críptico «Unexpected token '<'» cuando el servidor devuelve HTML en lugar de JSON.
  *  También lanza RateLimitError si el servidor responde 429 o 503 (Redis caído). */
@@ -439,6 +428,8 @@ export type ResultadoPrestamoEmpleadoApi = {
   montoUltimoPrestamo: number | null;
   motivo?: EvaluacionAprobacionPrestamoApi["motivo"];
   mensaje: string;
+  /** Quedó en el dispositivo: aún no se sabe si se crea o pide aprobación. */
+  pendienteDeEnvio?: boolean;
 };
 
 /** Trabajador: crea préstamo o envía solicitud según historial y monto. */
@@ -472,6 +463,7 @@ export async function solicitarPrestamoEmpleado(
       typeof data.montoUltimoPrestamo === "number" ? data.montoUltimoPrestamo : null,
     motivo: data.motivo,
     mensaje: typeof data.mensaje === "string" ? data.mensaje : "",
+    pendienteDeEnvio: data.pendienteDeEnvio === true,
   };
 }
 

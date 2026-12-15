@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { collection, query, where, onSnapshot, Timestamp } from "firebase/firestore";
@@ -276,7 +277,7 @@ export default function ReportesDiaPageContent() {
     setPreviewErr(null);
     void (async () => {
       try {
-        const token = await user.getIdToken();
+        const token = await obtenerToken(user);
         const data = await getPreviewEntregaReporteAdmin(token, previewSolicitudId);
         if (cancelled) return;
         setPreviewSnapshot(data.snapshot);
@@ -307,7 +308,7 @@ export default function ReportesDiaPageContent() {
     if (!user) return;
     setPdfLoadingId(reporteId);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       // Regenerar siempre: el PDF en Storage se crea al aprobar y el navegador lo cachea.
       await regenerarReporteDiaPdf(token, reporteId);
       const { url } = await getReporteDiaPdfUrl(token, reporteId);
@@ -325,7 +326,7 @@ export default function ReportesDiaPageContent() {
     setRegenerarPdfId(reporteId);
     setRegenerarPdfErr(null);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await regenerarReporteDiaPdf(token, reporteId);
     } catch (e) {
       setRegenerarPdfErr(e instanceof Error ? e.message : "Error al regenerar el PDF");
@@ -340,7 +341,7 @@ export default function ReportesDiaPageContent() {
     setAccionId(solicitud.id);
     setError(null);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await aprobarSolicitudEntregaReporte(token, solicitud.id);
       setPendingSolicitudAprobar(null);
       setConfirmarRecepcionMarcada(false);
@@ -418,7 +419,7 @@ export default function ReportesDiaPageContent() {
                       setAccionId(s.id);
                       setError(null);
                       try {
-                        const token = await user.getIdToken();
+                        const token = await obtenerToken(user);
                         await rechazarSolicitudEntregaReporte(token, s.id, {
                           motivo: motivo || undefined,
                         });

@@ -1,8 +1,8 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { useOnline, OFFLINE_MSG } from "@/hooks/useOnline";
 import {
   listHistorialPagosCliente,
   formatClienteCodigoRutaYNumero,
@@ -62,7 +62,6 @@ export function HistorialPagosClienteModal({
   onCerrar: () => void;
 }) {
   const { user } = useAuth();
-  const online = useOnline();
   const [pagos, setPagos] = useState<PagoHistorialClienteItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,16 +83,11 @@ export function HistorialPagosClienteModal({
           return;
         }
       }
-      if (!online) {
-        setError(OFFLINE_MSG);
-        setLoading(false);
-        return;
-      }
       setLoading(true);
       setError(null);
       setDesdeCache(false);
       try {
-        const token = await user.getIdToken();
+        const token = await obtenerToken(user);
         const res = await listHistorialPagosCliente(token, cliente.id);
         setPagos(res);
         setHistorialPagosCache(cliente.id, res);
@@ -104,7 +98,7 @@ export function HistorialPagosClienteModal({
         setLoading(false);
       }
     },
-    [user, online, cliente.id, cliente.prestamosLiquidadosIds]
+    [user, cliente.id, cliente.prestamosLiquidadosIds]
   );
 
   useEffect(() => {
@@ -156,7 +150,7 @@ export function HistorialPagosClienteModal({
             type="button"
             className="btn btn-secondary admin-hist-refresh"
             onClick={recargar}
-            disabled={loading || !online}
+            disabled={loading}
             title="Volver a consultar en el servidor"
           >
             {loading ? "Actualizando…" : "Actualizar"}

@@ -1,5 +1,7 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
+import { fetchConAuth } from "@/lib/offline/red";
 import { useMemo, useState, useCallback, useEffect } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -71,8 +73,7 @@ export default function PagosDiariosPageContent() {
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    user
-      .getIdToken()
+    obtenerToken(user)
       .then((token) => listPeriodosAdmin(token))
       .then((list) => {
         if (!cancelled) {
@@ -180,16 +181,18 @@ export default function PagosDiariosPageContent() {
     setModal((prev) => (prev.abierto ? { ...prev, cargando: true, errorModal: null } : prev));
 
     try {
-      const token = await user.getIdToken();
-      const res = await fetch(
+      const token = await obtenerToken(user);
+      const res = await fetchConAuth(
         `/api/empresa/prestamos/${encodeURIComponent(item.prestamoId)}/pagos/${encodeURIComponent(item.id)}/anular`,
+        token,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ motivo: motivo.trim(), idempotencyKey: `anular:${item.id}` }),
+          body: JSON.stringify({
+            motivo: motivo.trim(),
+            idempotencyKey: `anular:${item.id}`,
+            // El servidor usa el monto del pago; este solo sirve para el saldo en pantalla.
+            monto: item.monto,
+          }),
         }
       );
 
@@ -209,10 +212,11 @@ export default function PagosDiariosPageContent() {
       }
 
       cerrarModal();
-    } catch {
+    } catch (e) {
+      const errorModal = e instanceof Error ? e.message : "Error de conexión. Intenta de nuevo.";
       setModal((prev) =>
         prev.abierto
-          ? { ...prev, cargando: false, errorModal: "Error de conexión. Intenta de nuevo." }
+          ? { ...prev, cargando: false, errorModal }
           : prev
       );
     }

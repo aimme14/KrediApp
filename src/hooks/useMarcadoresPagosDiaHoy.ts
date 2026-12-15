@@ -1,5 +1,8 @@
 "use client";
 
+import { diaColombia, marcasDe } from "@/lib/offline/overlay";
+import type { Operacion } from "@/lib/offline/tipos";
+import { useOperacionesEnVivo } from "@/lib/offline/usar";
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import {
   collectionGroup,
@@ -62,6 +65,48 @@ function prestamoIdFromDoc(
     return data.prestamoId.trim();
   }
   return docRefParent.parent?.parent?.id ?? "";
+}
+
+/** Suma lo registrado hoy en este dispositivo que aún no llega al servidor. */
+function conMarcasLocales(
+  base: MarcadoresPagosDiaHoy,
+  operaciones: Operacion[],
+  fechaDia: string
+): MarcadoresPagosDiaHoy {
+  const deHoy = marcasDe(operaciones).filter((o) => diaColombia(o.creadaEn) === fechaDia);
+  if (deHoy.length === 0) return base;
+  let { noPagosHoy, pasaMasTardeHoy, liquidadosHoy } = base;
+  for (const o of deHoy) {
+    const prestamoId = o.contexto.prestamoId;
+    if (!prestamoId) continue;
+    const agregar = (l: { prestamoId: string }[]) =>
+      l.some((x) => x.prestamoId === prestamoId) ? l : [...l, { prestamoId }];
+    if (o.tipo === "pasa_mas_tarde") {
+      pasaMasTardeHoy = agregar(pasaMasTardeHoy);
+      continue;
+    }
+    // Un cobro o un «no pagó» dejan sin efecto el «pasar más tarde» del día.
+    pasaMasTardeHoy = pasaMasTardeHoy.filter((x) => x.prestamoId !== prestamoId);
+    if (o.tipo === "no_pago") noPagosHoy = agregar(noPagosHoy);
+    const monto = o.contexto.monto ?? 0;
+    const liquida = o.tipo === "pago" && monto >= (o.contexto.saldoAntes ?? Infinity);
+    if (liquida && !liquidadosHoy.some((l) => l.prestamoId === prestamoId)) {
+      const anteriores = deHoy
+        .filter((x) => x.tipo === "pago" && x.contexto.prestamoId === prestamoId)
+        .reduce((s, x) => s + (x.contexto.monto ?? 0), 0);
+      liquidadosHoy = [
+        ...liquidadosHoy,
+        {
+          prestamoId,
+          clienteId: o.contexto.clienteId ?? "",
+          clienteNombre: o.contexto.clienteNombre ?? "",
+          rutaId: o.contexto.rutaId ?? "",
+          montoCobradoHoy: anteriores,
+        },
+      ];
+    }
+  }
+  return { noPagosHoy, pasaMasTardeHoy, liquidadosHoy };
 }
 
 export type MarcadoresPagosDiaScope =
@@ -235,13 +280,19 @@ export function useMarcadoresPagosDiaHoy(
     };
   }, [enabled, empresaId, queryScope, fechaDia]);
 
+  const operaciones = useOperacionesEnVivo();
+  const marcadores = useMemo(
+    () => conMarcasLocales(state.marcadores, operaciones, fechaDia),
+    [state.marcadores, operaciones, fechaDia]
+  );
+
   return useMemo(
     () => ({
-      marcadores: state.marcadores,
+      marcadores,
       loading: state.loading,
       error: state.error,
       fechaDia,
     }),
-    [state.marcadores, state.loading, state.error, fechaDia]
+    [marcadores, state.loading, state.error, fechaDia]
   );
 }

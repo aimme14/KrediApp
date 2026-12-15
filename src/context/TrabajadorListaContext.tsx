@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import {
   createContext,
   useCallback,
@@ -33,6 +34,9 @@ import {
 } from "@/lib/empresa-api";
 import { ESTADO_PRESTAMO_ABIERTO, normalizeEstadoPrestamo } from "@/lib/prestamo-estado";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
+import { aplicarAClientes, aplicarAPrestamos } from "@/lib/offline/overlay";
+import { recordarDatos } from "@/lib/offline/referencia";
+import { useOperacionesEnVivo } from "@/lib/offline/usar";
 import { effectiveFechaFinal, parseDiasCobroModo } from "@/lib/prestamo-fecha-final";
 
 const EMPRESAS_COLLECTION = "empresas";
@@ -133,12 +137,13 @@ function appendPrestamosSinDuplicar(
 export function TrabajadorListaProvider({ children }: { children: ReactNode }) {
   const { user, profile } = useAuth();
   const subscriptionsReady = useDeferredMount(50);
-  const [clientes, setClientes] = useState<ClienteItem[]>([]);
-  const [prestamos, setPrestamos] = useState<PrestamoItem[]>([]);
-  const [prestamosPagados, setPrestamosPagados] = useState<PrestamoItem[]>([]);
+  const operaciones = useOperacionesEnVivo();
+  const [clientesServidor, setClientes] = useState<ClienteItem[]>([]);
+  const [activosServidor, setPrestamos] = useState<PrestamoItem[]>([]);
+  const [pagadosServidor, setPrestamosPagados] = useState<PrestamoItem[]>([]);
   const [loadingPagados, setLoadingPagados] = useState(false);
   const [hayMasPagados, setHayMasPagados] = useState(true);
-  const [prestamosCastigados, setPrestamosCastigados] = useState<PrestamoItem[]>([]);
+  const [castigadosServidor, setPrestamosCastigados] = useState<PrestamoItem[]>([]);
   const [loadingCastigados, setLoadingCastigados] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,8 +172,7 @@ export function TrabajadorListaProvider({ children }: { children: ReactNode }) {
     if (!canUse || syncMorosoHechoRef.current) return;
 
     syncMorosoHechoRef.current = true;
-    void user
-      .getIdToken()
+    void obtenerToken(user)
       .then((token) => syncMorosoPrestamos(token))
       .catch((e) => console.warn("[TrabajadorLista] sync moroso:", e));
   }, [user, profile?.role, profile?.empresaId]);
@@ -393,6 +397,41 @@ export function TrabajadorListaProvider({ children }: { children: ReactNode }) {
   const cargarMasCastigados = useCallback(async () => {
     // Castigados se actualizan con onSnapshot; sin paginación lazy.
   }, []);
+
+  // Lo registrado en este dispositivo se ve enseguida, aunque falte enviarlo.
+  const clientes = useMemo(
+    () => aplicarAClientes(clientesServidor, operaciones),
+    [clientesServidor, operaciones]
+  );
+  const { prestamos, prestamosPagados, prestamosCastigados } = useMemo(() => {
+    if (operaciones.length === 0) {
+      return {
+        prestamos: activosServidor,
+        prestamosPagados: pagadosServidor,
+        prestamosCastigados: castigadosServidor,
+      };
+    }
+    // Un cobro puede cerrar un préstamo, y una anulación reabrirlo.
+    const todos = aplicarAPrestamos(
+      [activosServidor, castigadosServidor, pagadosServidor].reduce(appendPrestamosSinDuplicar, []),
+      operaciones
+    );
+    return {
+      prestamos: todos.filter((p) => p.estado === ESTADO_PRESTAMO_ABIERTO),
+      prestamosPagados: todos.filter((p) => p.estado === "pagado"),
+      prestamosCastigados: todos.filter((p) => p.estado === "castigado"),
+    };
+  }, [activosServidor, pagadosServidor, castigadosServidor, operaciones]);
+
+  useEffect(() => {
+    recordarDatos({
+      clientes,
+      prestamos: [...prestamos, ...prestamosPagados, ...prestamosCastigados],
+      esTrabajador: profile?.role === "trabajador",
+      rutaId: profile?.rutaId ?? "",
+      adminId: profile?.role === "trabajador" ? profile?.adminId ?? "" : profile?.uid ?? "",
+    });
+  }, [clientes, prestamos, prestamosPagados, prestamosCastigados, profile]);
 
   const morosoPorCliente = useMemo(() => {
     const m = new Map<string, boolean>();

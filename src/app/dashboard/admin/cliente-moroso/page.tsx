@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -8,7 +9,6 @@ import {
   setClienteMoroso,
   type ClienteItem,
 } from "@/lib/empresa-api";
-import { guardOfflineWrite, useOnline } from "@/hooks/useOnline";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 
 function codigoSinCL(codigo: string | undefined): string {
@@ -17,7 +17,6 @@ function codigoSinCL(codigo: string | undefined): string {
 
 export default function ClienteMorosoPage() {
   const { user, profile } = useAuth();
-  const online = useOnline();
   const [clientes, setClientes] = useState<ClienteItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +25,7 @@ export default function ClienteMorosoPage() {
 
   const loadClientes = useCallback(async () => {
     if (!user) return;
-    const token = await user.getIdToken();
+    const token = await obtenerToken(user);
     listClientes(token)
       .then(setClientes)
       .catch((e) => setError(e instanceof Error ? e.message : "Error al cargar clientes"))
@@ -38,12 +37,11 @@ export default function ClienteMorosoPage() {
   }, [loadClientes]);
 
   const handleToggleMoroso = async (c: ClienteItem) => {
-    if (!guardOfflineWrite(online, setError)) return;
     if (!user) return;
     setError(null);
     setTogglingId(c.id);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await setClienteMoroso(token, c.id, !c.moroso);
       setClientes((prev) =>
         prev.map((x) => (x.id === c.id ? { ...x, moroso: !x.moroso } : x))
@@ -161,7 +159,7 @@ export default function ClienteMorosoPage() {
                             type="button"
                             className="btn btn-success"
                             onClick={() => handleToggleMoroso(c)}
-                            disabled={togglingId === c.id || !online}
+                            disabled={togglingId === c.id}
                           >
                             {togglingId === c.id ? (
                               "..."
@@ -215,7 +213,7 @@ export default function ClienteMorosoPage() {
                             type="button"
                             className="btn btn-danger"
                             onClick={() => handleToggleMoroso(c)}
-                            disabled={togglingId === c.id || !online}
+                            disabled={togglingId === c.id}
                           >
                             {togglingId === c.id ? (
                               "..."

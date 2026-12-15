@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { DM_Mono } from "next/font/google";
 import { AuthProvider } from "@/context/AuthContext";
+import { OfflineRuntime } from "@/components/offline/OfflineRuntime";
 import { ThemeProvider } from "@/context/ThemeContext";
 import "./globals.css";
 
@@ -50,7 +51,10 @@ export default function RootLayout({
       <body>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         <ThemeProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider>
+            <OfflineRuntime />
+            {children}
+          </AuthProvider>
         </ThemeProvider>
       </body>
     </html>

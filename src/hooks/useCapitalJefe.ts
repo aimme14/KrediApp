@@ -1,9 +1,11 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect, useCallback } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/AuthContext";
+import { useAlCambiarCola, useDeltasCaja } from "@/lib/offline/usar";
 import {
   getCapital,
   type CapitalHistorialEntry,
@@ -23,7 +25,9 @@ export function useCapitalJefe() {
   const [capital, setCapital] = useState<CapitalResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [cajaEmpresaRT, setCajaEmpresaRT] = useState<number | null>(null);
+  const [cajaServidor, setCajaEmpresaRT] = useState<number | null>(null);
+  const { empresa: cajaLocal } = useDeltasCaja();
+  const cajaEmpresaRT = cajaServidor === null ? null : cajaServidor + cajaLocal;
 
   const reload = useCallback(async () => {
     if (!user || !profile) return;
@@ -33,7 +37,7 @@ export function useCapitalJefe() {
     }
     setLoading(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const data = await getCapital(token);
       setCapital(data);
       setError(null);
@@ -47,6 +51,7 @@ export function useCapitalJefe() {
   useEffect(() => {
     void reload();
   }, [reload]);
+  useAlCambiarCola(reload);
 
   useEffect(() => {
     if (!db || !user || profile?.role !== "jefe") return;

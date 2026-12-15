@@ -32,11 +32,21 @@ import { revokeAdminFcmOnDevice } from "@/lib/fcm-client";
 import type { UserProfile, Role } from "@/types/roles";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 import { SUPER_ADMIN_COLLECTION } from "@/types/superAdmin";
+import {
+  borrarPerfilGuardado,
+  guardarPerfil,
+  leerPerfilGuardado,
+} from "@/lib/offline/perfil-guardado";
+import { hayAlmacen, obtenerAlmacen } from "@/lib/offline/almacen";
+import { pendientes } from "@/lib/offline/cola";
+import { olvidarDatos } from "@/lib/offline/referencia";
 
 const USERS_COLLECTION = "users";
 
 /** Evita pantalla infinita si Firestore no responde al leer el perfil. */
 const PROFILE_FETCH_TIMEOUT_MS = 15_000;
+/** Con el perfil ya guardado en el dispositivo no hace falta esperar tanto. */
+const PROFILE_FETCH_CON_COPIA_MS = 4_000;
 /** Si Auth no emite estado (p. ej. IndexedDB bloqueado), destrabar la UI. */
 const AUTH_INIT_FAILSAFE_MS = 45_000;
 const PROFILE_TIMEOUT_MESSAGE =
@@ -277,14 +287,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profileLoading: true,
         error: null,
       }));
+      const guardado = leerPerfilGuardado(user.uid);
       try {
-        const profile = await new Promise<UserProfile | null>((resolve, reject) => {
+        const leido = await new Promise<UserProfile | null>((resolve, reject) => {
           let settled = false;
           const t = window.setTimeout(() => {
             if (settled) return;
             settled = true;
             reject(profileFetchTimeoutError());
-          }, PROFILE_FETCH_TIMEOUT_MS);
+          }, guardado ? PROFILE_FETCH_CON_COPIA_MS : PROFILE_FETCH_TIMEOUT_MS);
           fetchUserProfile(user.uid, user.email ?? undefined)
             .then((p) => {
               if (settled) return;
@@ -298,7 +309,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               window.clearTimeout(t);
               reject(err instanceof Error ? err : new Error(String(err)));
             });
+        }).catch((err) => {
+          // Sin red manda lo guardado; un acceso denegado sí es una respuesta.
+          if (guardado && (err as { code?: string })?.code !== "permission-denied") return guardado;
+          throw err;
         });
+        const profile = leido ?? (navigator.onLine ? null : guardado);
+        if (profile) guardarPerfil(profile);
         setState((s) => ({
           ...s,
           user,
@@ -406,6 +423,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ref,
         (snap) => {
           if (!snap.exists()) {
+            // La caché local puede no tenerlo: solo el servidor dice que se borró.
+            if (snap.metadata.fromCache) return;
             setState((s) =>
               s.user?.uid === uid
                 ? {
@@ -418,6 +437,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return;
           }
           const nextProf = usersDataToProfile(uid, snap.data()!);
+          guardarPerfil(nextProf);
           setState((s) => {
             if (!s.user || s.user.uid !== uid) return s;
             if (s.profile && shouldResyncClaims(s.profile, nextProf) && s.user) queueClaimsSync(s.user);
@@ -453,8 +473,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     const currentUser = auth?.currentUser;
+    const sinEnviar = pendientes().length;
+    if (sinEnviar > 0 || !navigator.onLine) {
+      const aviso =
+        sinEnviar > 0
+          ? `Tienes ${sinEnviar} movimiento(s) sin enviar. Se conservan en este dispositivo, pero solo se enviarán cuando vuelvas a entrar con esta misma cuenta.`
+          : "No hay conexión.";
+      const reingreso = navigator.onLine ? "" : " Sin internet no podrás volver a entrar.";
+      if (!window.confirm(`${aviso}${reingreso}\n\n¿Cerrar sesión de todas formas?`)) return;
+    }
     const isAdmin = isAdminPanelRole(state.profile?.role);
-    if (currentUser && isAdmin) {
+    if (currentUser && isAdmin && navigator.onLine) {
       try {
         await revokeAdminFcmOnDevice(currentUser);
       } catch (e) {
@@ -463,6 +492,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     }
+    if (currentUser && hayAlmacen()) {
+      await obtenerAlmacen()
+        .limpiarLecturas({ uid: currentUser.uid })
+        .catch((e) => console.warn("[Auth] limpiar lecturas:", e));
+    }
+    borrarPerfilGuardado();
+    olvidarDatos();
     if (auth) await firebaseSignOut(auth);
     setState({
       user: null,

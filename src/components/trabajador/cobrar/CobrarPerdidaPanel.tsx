@@ -4,7 +4,6 @@ import dynamic from "next/dynamic";
 import type { ClienteItem, PrestamoItem } from "@/lib/empresa-api";
 import type { MotivoPerdida } from "@/types/finanzas";
 import { formatCurrencyCobro, MOTIVOS_PERDIDA } from "@/lib/cobrar-utils";
-import { OFFLINE_MSG } from "@/hooks/useOnline";
 
 const ModalConfirmar = dynamic(
   () => import("@/components/trabajador/ModalConfirmar").then((m) => ({ default: m.ModalConfirmar })),
@@ -25,7 +24,6 @@ type Props = {
   notaPerdida: string;
   desglosePerdida: DesglosePerdida | null;
   error: string | null;
-  online: boolean;
   submittingPerdida: boolean;
   showModalPerdida: boolean;
   onMotivoChange: (v: MotivoPerdida | "") => void;
@@ -43,7 +41,6 @@ export default function CobrarPerdidaPanel({
   notaPerdida,
   desglosePerdida,
   error,
-  online,
   submittingPerdida,
   showModalPerdida,
   onMotivoChange,
@@ -131,7 +128,6 @@ export default function CobrarPerdidaPanel({
         />
       </div>
       {error && <p className="error-msg">{error}</p>}
-      {!online && <p className="error-msg" role="alert">{OFFLINE_MSG}</p>}
       <div className="cobrar-actions">
         <button type="button" className="btn btn-secondary" onClick={onCancelar} disabled={submittingPerdida}>
           Cancelar
@@ -143,8 +139,7 @@ export default function CobrarPerdidaPanel({
             !motivoPerdida ||
             (prestamo.saldoPendiente ?? 0) <= 0 ||
             submittingPerdida ||
-            showModalPerdida ||
-            !online
+            showModalPerdida
           }
           onClick={onRevisar}
         >
@@ -156,7 +151,6 @@ export default function CobrarPerdidaPanel({
           titulo="Confirmar pérdida"
           labelConfirmar="Sí, registrar pérdida"
           confirmando={submittingPerdida}
-          confirmarDeshabilitado={!online}
           onCancelar={() => {
             if (submittingPerdida) return;
             onCerrarModal();

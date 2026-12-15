@@ -11,7 +11,7 @@ import InactivityLock from "@/components/InactivityLock";
 import AvisoAccesoVencimiento from "@/components/AvisoAccesoVencimiento";
 import { DashboardHeaderProvider } from "@/context/DashboardHeaderContext";
 import { GastoFcmCampanitaProvider } from "@/context/GastoFcmCampanitaContext";
-import { OfflineRootEffect } from "@/components/OfflineRootEffect";
+import { EstadoConexion } from "@/components/offline/EstadoConexion";
 import { getEmpresa } from "@/lib/empresa";
 import type { ReactNode } from "react";
 import type { EmpresaProfile } from "@/types/empresa";
@@ -109,7 +109,7 @@ export default function DashboardLayout({
 
   return (
     <InactivityLock>
-      <OfflineRootEffect />
+      <EstadoConexion />
       <AvisoAccesoVencimiento />
       <GastoFcmCampanitaProvider>
         <DashboardHeaderProvider value={setHeaderLeftSlot}>

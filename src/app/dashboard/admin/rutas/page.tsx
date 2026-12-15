@@ -1,16 +1,15 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useMemo } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useAdminDashboard } from "@/context/AdminDashboardContext";
 import { AdminRutaStatsGrid } from "@/components/AdminRutaStatsGrid";
 import { createRuta } from "@/lib/empresa-api";
-import { guardOfflineWrite, useOnline } from "@/hooks/useOnline";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 
 export default function RutasPage() {
   const { user, profile } = useAuth();
-  const online = useOnline();
   const { rutas, loading, error: ctxError } = useAdminDashboard();
   const [formError, setFormError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -28,12 +27,11 @@ export default function RutasPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!guardOfflineWrite(online, setFormError)) return;
     if (!user) return;
     setFormError(null);
     setCreating(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await createRuta(token, {
         nombre: nombre.trim(),
         ubicacion: ubicacion.trim() || undefined,
@@ -88,7 +86,7 @@ export default function RutasPage() {
               />
             </div>
             {formError && <p className="error-msg">{formError}</p>}
-            <button type="submit" className="btn btn-primary" disabled={creating || !online}>
+            <button type="submit" className="btn btn-primary" disabled={creating}>
               {creating ? "Creando..." : "Crear ruta"}
             </button>
           </form>

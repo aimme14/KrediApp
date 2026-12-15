@@ -1,5 +1,8 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
+import { aplicarAGastos } from "@/lib/offline/overlay";
+import { useOperacionesEnVivo } from "@/lib/offline/usar";
 import { useState, useEffect, useRef, useMemo, useCallback, type ReactNode } from "react";
 import Link from "next/link";
 import {
@@ -32,7 +35,6 @@ import {
   formatoFechaGastoColombia,
 } from "@/lib/colombia-day-bounds";
 import { esGastoDelDiaColombia } from "@/lib/gastos-periodo-filter";
-import { OFFLINE_MSG, useOnline } from "@/hooks/useOnline";
 import dynamic from "next/dynamic";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 
@@ -211,8 +213,12 @@ function EyeIcon() {
 export default function GastosAdminPageContent() {
   const { user, profile } = useAuth();
   const { rutas, rutasConEmpleados } = useAdminDashboard();
-  const online = useOnline();
-  const [gastos, setGastos] = useState<GastoItem[]>([]);
+  const [gastosServidor, setGastos] = useState<GastoItem[]>([]);
+  const operaciones = useOperacionesEnVivo();
+  const gastos = useMemo(
+    () => aplicarAGastos(gastosServidor, operaciones, (g) => g),
+    [gastosServidor, operaciones]
+  );
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hayMasGastos, setHayMasGastos] = useState(false);
@@ -537,10 +543,6 @@ export default function GastosAdminPageContent() {
 
   const handleRevisarGasto = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !profile) return;
     const montoNum = interiorDecimalCOPToNumber(monto);
     if (isNaN(montoNum) || montoNum <= 0) {
@@ -572,10 +574,6 @@ export default function GastosAdminPageContent() {
   };
 
   const handleEjecutarGasto = async (data: PendingGastoData) => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !profile) return;
     setError(null);
     setCreating(true);
@@ -590,7 +588,7 @@ export default function GastosAdminPageContent() {
           maxSizeMB: 2,
         });
       }
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await createGasto(token, {
         descripcion: data.motivo,
         monto: data.monto,
@@ -859,7 +857,7 @@ export default function GastosAdminPageContent() {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={creating || showModalGasto || !online}
+                disabled={creating || showModalGasto}
                 aria-busy={creating}
               >
                 Registrar gasto
@@ -1136,7 +1134,6 @@ export default function GastosAdminPageContent() {
           titulo="Confirmar gasto"
           labelConfirmar="Sí, registrar gasto"
           confirmando={creating}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarGastoMarcado}
           onConfirmacionMarcadaChange={setConfirmarGastoMarcado}
           labelConfirmacion={

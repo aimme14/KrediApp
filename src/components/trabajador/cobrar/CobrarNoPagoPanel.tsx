@@ -4,7 +4,6 @@ import dynamic from "next/dynamic";
 import type { ClienteItem } from "@/lib/empresa-api";
 import type { MotivoNoPago } from "@/types/finanzas";
 import { MOTIVOS_NO_PAGO } from "@/lib/cobrar-utils";
-import { OFFLINE_MSG } from "@/hooks/useOnline";
 
 const ModalConfirmar = dynamic(
   () => import("@/components/trabajador/ModalConfirmar").then((m) => ({ default: m.ModalConfirmar })),
@@ -16,7 +15,6 @@ type Props = {
   motivoNoPago: MotivoNoPago | "";
   notaNoPago: string;
   error: string | null;
-  online: boolean;
   submittingNoPago: boolean;
   showModalNoPago: boolean;
   onMotivoChange: (v: MotivoNoPago | "") => void;
@@ -32,7 +30,6 @@ export default function CobrarNoPagoPanel({
   motivoNoPago,
   notaNoPago,
   error,
-  online,
   submittingNoPago,
   showModalNoPago,
   onMotivoChange,
@@ -78,7 +75,6 @@ export default function CobrarNoPagoPanel({
         />
       </div>
       {error && <p className="error-msg">{error}</p>}
-      {!online && <p className="error-msg" role="alert">{OFFLINE_MSG}</p>}
       <div className="cobrar-actions">
         <button type="button" className="btn btn-secondary" onClick={onCancelar}>
           Cancelar
@@ -86,7 +82,7 @@ export default function CobrarNoPagoPanel({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!motivoNoPago || submittingNoPago || showModalNoPago || !online}
+          disabled={!motivoNoPago || submittingNoPago || showModalNoPago}
           onClick={onRevisar}
         >
           Confirmar no pago
@@ -97,7 +93,6 @@ export default function CobrarNoPagoPanel({
           titulo="Confirmar no pago"
           labelConfirmar="Sí, registrar no pago"
           confirmando={submittingNoPago}
-          confirmarDeshabilitado={!online}
           onCancelar={() => {
             if (submittingNoPago) return;
             onCerrarModal();

@@ -1,3 +1,5 @@
+import { fetchConAuth } from "@/lib/offline/red";
+
 /**
  * Cliente para el capital de empresa (solo jefe).
  * APIs: GET/PUT /api/jefe/capital con Authorization Bearer.
@@ -112,9 +114,8 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
 }
 
 export async function getCapital(token: string): Promise<CapitalResponse> {
-  const res = await fetch("/api/jefe/capital", {
+  const res = await fetchConAuth("/api/jefe/capital", token, {
     method: "GET",
-    headers: { Authorization: `Bearer ${token}` },
   });
   const json = await parseJsonResponse<Record<string, unknown>>(res);
   if (!res.ok) {
@@ -129,9 +130,8 @@ export async function setCapital(
   token: string,
   monto: number
 ): Promise<CapitalResponse & { ok: boolean }> {
-  const res = await fetch("/api/jefe/capital", {
+  const res = await fetchConAuth("/api/jefe/capital", token, {
     method: "PUT",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ monto }),
   });
   const json = await parseJsonResponse<Record<string, unknown>>(res);
@@ -147,9 +147,8 @@ export async function ajustarCapital(
   token: string,
   delta: number
 ): Promise<CapitalResponse & { ok: boolean }> {
-  const res = await fetch("/api/jefe/capital", {
+  const res = await fetchConAuth("/api/jefe/capital", token, {
     method: "PUT",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ ajuste: delta }),
   });
   const json = await parseJsonResponse<Record<string, unknown>>(res);
@@ -165,9 +164,8 @@ export async function registrarSalidaCapital(
   token: string,
   monto: number
 ): Promise<CapitalResponse & { ok: boolean }> {
-  const res = await fetch("/api/jefe/capital", {
+  const res = await fetchConAuth("/api/jefe/capital", token, {
     method: "PUT",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ salida: monto }),
   });
   const json = await parseJsonResponse<Record<string, unknown>>(res);
@@ -190,9 +188,8 @@ export async function invertirCajaJefe(
   token: string,
   body: InvertirEmpresaBody
 ): Promise<CapitalResponse & { ok: boolean }> {
-  const res = await fetch("/api/jefe/invertir", {
+  const res = await fetchConAuth("/api/jefe/invertir", token, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ monto: body.monto, idempotencyKey: body.idempotencyKey }),
   });
   const json = await parseJsonResponse<Record<string, unknown>>(res);
@@ -201,6 +198,7 @@ export async function invertirCajaJefe(
       extractApiErrorMessage(json, "Error al invertir")
     );
   }
+  if (json.pendienteDeEnvio === true) return { ...(await getCapital(token)), ok: true };
   return { ...toCapitalResponse(json), ok: (json as { ok?: unknown }).ok === true };
 }
 
@@ -216,9 +214,8 @@ export async function transferirBaseEmpresaAAdmin(
   token: string,
   body: TransferirBaseAdminBody
 ): Promise<CapitalResponse & { ok: boolean }> {
-  const res = await fetch("/api/jefe/transferir-base-admin", {
+  const res = await fetchConAuth("/api/jefe/transferir-base-admin", token, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({
       adminUid: body.adminUid,
       monto: body.monto,
@@ -231,6 +228,7 @@ export async function transferirBaseEmpresaAAdmin(
       extractApiErrorMessage(json, "Error al invertir en caja de administrador")
     );
   }
+  if (json.pendienteDeEnvio === true) return { ...(await getCapital(token)), ok: true };
   return { ...toCapitalResponse(json), ok: (json as { ok?: unknown }).ok === true };
 }
 

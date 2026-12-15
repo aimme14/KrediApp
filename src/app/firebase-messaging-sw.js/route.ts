@@ -1,7 +1,14 @@
 import { NextResponse } from "next/server";
+import { scriptAppSinConexion } from "@/lib/offline/service-worker";
+
+/** En desarrollo los archivos cambian sin cambiar de nombre: guardarlos estorbaría. */
+const APP_SIN_CONEXION =
+  process.env.NODE_ENV === "production"
+    ? scriptAppSinConexion(process.env.KREDI_BUILD ?? "local")
+    : "";
 
 /**
- * Service Worker para FCM (web). Debe vivir en la raíz del sitio como `/firebase-messaging-sw.js`.
+ * Service Worker para FCM (web) y para abrir la app sin conexión. Debe vivir en la raíz del sitio como `/firebase-messaging-sw.js`.
  * La configuración se inyecta desde las mismas variables públicas que el cliente.
  */
 export async function GET() {
@@ -76,7 +83,7 @@ self.addEventListener('notificationclick', function (event) {
     })
   );
 });
-`;
+${APP_SIN_CONEXION}`;
 
   return new NextResponse(script, {
     status: 200,

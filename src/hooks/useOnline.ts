@@ -1,11 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { MSG_REQUIERE_INTERNET } from "@/lib/offline/tipos";
 
-export const OFFLINE_MSG = "Sin conexión — reconéctate para continuar";
-
-export const OFFLINE_BANNER_MSG =
-  "Sin conexión — no puedes realizar cambios hasta reconectarte";
+/** Para lo que no puede esperar en la cola (ver `src/lib/offline/catalogo.ts`). */
+export const OFFLINE_MSG = MSG_REQUIERE_INTERNET;
 
 /**
  * Devuelve true si el navegador tiene conexión a internet.

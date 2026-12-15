@@ -1,5 +1,7 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
+import { useAlCambiarCola } from "@/lib/offline/usar";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { isAdminEmpresaRole, isAdminPanelRole } from "@/lib/admin-panel-role";
@@ -19,7 +21,6 @@ import {
   type ResumenRutaItem,
 } from "@/lib/empresa-api";
 import { formatMontoEnteroInput } from "@/lib/monto-input-es";
-import { guardOfflineWrite, useOnline } from "@/hooks/useOnline";
 import dynamic from "next/dynamic";
 
 const ModalConfirmar = dynamic(
@@ -72,7 +73,6 @@ type TabInversion = "ruta" | "admin";
 
 export default function GestionFinancieraPageContent() {
   const { user, profile } = useAuth();
-  const online = useOnline();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -129,7 +129,7 @@ export default function GestionFinancieraPageContent() {
     setLoading(true);
     setError(null);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const [caja, resumen] = await Promise.all([getCajaAdmin(token), getResumenEconomico(token)]);
       setCajaAdmin(caja);
       setRutas(resumen.rutas ?? []);
@@ -143,12 +143,13 @@ export default function GestionFinancieraPageContent() {
   useEffect(() => {
     load();
   }, [load]);
+  useAlCambiarCola(load);
 
   // ── Carga lazy de historiales (solo al abrir la sección) ──────────────────
 
   const cargarHistorialRuta = useCallback(async (cursor?: string) => {
     if (!user) return;
-    const token = await user.getIdToken();
+    const token = await obtenerToken(user);
     const { items, hasMore } = await listInversionesCajaRuta(token, cursor);
     if (cursor) {
       setInversiones((prev) => [...prev, ...items]);
@@ -161,7 +162,7 @@ export default function GestionFinancieraPageContent() {
 
   const cargarHistorialAdmin = useCallback(async (cursor?: string) => {
     if (!user) return;
-    const token = await user.getIdToken();
+    const token = await obtenerToken(user);
     const { items, hasMore } = await listInversionesCajaAdmin(token, cursor);
     if (cursor) {
       setInversionesAdmin((prev) => [...prev, ...items]);
@@ -174,7 +175,7 @@ export default function GestionFinancieraPageContent() {
 
   const cargarHistorialIngresos = useCallback(async (cursor?: string) => {
     if (!user) return;
-    const token = await user.getIdToken();
+    const token = await obtenerToken(user);
     const { ingresos, hasMore } = await listIngresosBaseAdminEmpresa(token, cursor);
     if (cursor) {
       setIngresosBase((prev) => [...prev, ...ingresos]);
@@ -198,11 +199,10 @@ export default function GestionFinancieraPageContent() {
 
   const ejecutarInversionConfirmada = useCallback(async () => {
     const pending = inversionModal;
-    if (!guardOfflineWrite(online, setError)) return;
     if (!user || !profile || !isAdminPanelRole(profile.role) || !pending) return;
     setInvertirSaving(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const idempotencyKey = idemInversion.obtener(
         `${pending.tipo}:${pending.rutaId}:${pending.monto}`
       );
@@ -246,11 +246,10 @@ export default function GestionFinancieraPageContent() {
     } finally {
       setInvertirSaving(false);
     }
-  }, [user, profile, inversionModal, load, online, idemInversion]);
+  }, [user, profile, inversionModal, load, idemInversion]);
 
   const handleInvertirEnRuta = (e: FormEvent) => {
     e.preventDefault();
-    if (!guardOfflineWrite(online, setInvertirError)) return;
     if (!user || !profile || !isAdminPanelRole(profile.role)) return;
     setInvertirError(null);
     setInvertirOk(false);
@@ -279,7 +278,6 @@ export default function GestionFinancieraPageContent() {
 
   const handleInvertirEnAdmin = (e: FormEvent) => {
     e.preventDefault();
-    if (!guardOfflineWrite(online, setInvertirAdminError)) return;
     if (!user || !profile || !isAdminPanelRole(profile.role)) return;
     setInvertirAdminError(null);
     setInvertirAdminOk(false);
@@ -315,13 +313,12 @@ export default function GestionFinancieraPageContent() {
 
   const ejecutarIngresoConfirmado = useCallback(async () => {
     const pending = ingresoModal;
-    if (!guardOfflineWrite(online, setIngresoError)) return;
     if (!user || !profile || !isAdminEmpresaRole(profile.role) || !pending) return;
     setIngresoSaving(true);
     setIngresoError(null);
     setIngresoOk(false);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await ingresarBaseAdminEmpresa(token, {
         monto: pending.monto,
         idempotencyKey: idemIngreso.obtener(`ingreso:${pending.monto}`),
@@ -343,11 +340,10 @@ export default function GestionFinancieraPageContent() {
     } finally {
       setIngresoSaving(false);
     }
-  }, [user, profile, ingresoModal, load, online, idemIngreso]);
+  }, [user, profile, ingresoModal, load, idemIngreso]);
 
   const handleIngresarBase = (e: FormEvent) => {
     e.preventDefault();
-    if (!guardOfflineWrite(online, setIngresoError)) return;
     if (!user || !profile || !isAdminEmpresaRole(profile.role)) return;
     setIngresoError(null);
     setIngresoOk(false);
@@ -438,7 +434,7 @@ export default function GestionFinancieraPageContent() {
                         }}
                         placeholder="Ej. 500000"
                         className={`gf-capital-input ${ingresoError ? "gf-capital-input-error" : ""}`}
-                        disabled={ingresoSaving || !!ingresoModal || !online}
+                        disabled={ingresoSaving || !!ingresoModal}
                         autoComplete="off"
                       />
                     </div>
@@ -455,7 +451,7 @@ export default function GestionFinancieraPageContent() {
                     <button
                       type="submit"
                       className="gf-btn-actualizar"
-                      disabled={ingresoSaving || !!ingresoModal || !online}
+                      disabled={ingresoSaving || !!ingresoModal}
                     >
                       Registrar ingreso en base
                     </button>
@@ -644,7 +640,7 @@ export default function GestionFinancieraPageContent() {
                           setInvertirRutaId(e.target.value);
                           setInvertirError(null);
                         }}
-                        disabled={invertirSaving || !!inversionModal || !online}
+                        disabled={invertirSaving || !!inversionModal}
                         required
                       >
                         <option value="">— selecciona —</option>
@@ -670,7 +666,7 @@ export default function GestionFinancieraPageContent() {
                           }}
                           placeholder="Ej. 500000"
                           className={`gf-capital-input ${invertirError ? "gf-capital-input-error" : ""}`}
-                          disabled={invertirSaving || !!inversionModal || !online}
+                          disabled={invertirSaving || !!inversionModal}
                           autoComplete="off"
                         />
                       </div>
@@ -684,7 +680,7 @@ export default function GestionFinancieraPageContent() {
                           Inversión aplicada correctamente.
                         </p>
                       )}
-                      <button type="submit" className="gf-btn-actualizar" disabled={invertirSaving || !!inversionModal || !online}>
+                      <button type="submit" className="gf-btn-actualizar" disabled={invertirSaving || !!inversionModal}>
                         Invertir en la ruta
                       </button>
                     </form>
@@ -839,7 +835,7 @@ export default function GestionFinancieraPageContent() {
                           setInvertirAdminRutaId(e.target.value);
                           setInvertirAdminError(null);
                         }}
-                        disabled={invertirSaving || !!inversionModal || !online}
+                        disabled={invertirSaving || !!inversionModal}
                         required
                       >
                         <option value="">— selecciona —</option>
@@ -871,7 +867,7 @@ export default function GestionFinancieraPageContent() {
                           }}
                           placeholder="Ej. 500000"
                           className={`gf-capital-input ${invertirAdminError ? "gf-capital-input-error" : ""}`}
-                          disabled={invertirSaving || !!inversionModal || !online}
+                          disabled={invertirSaving || !!inversionModal}
                           autoComplete="off"
                         />
                       </div>
@@ -888,7 +884,7 @@ export default function GestionFinancieraPageContent() {
                       <button
                         type="submit"
                         className="gf-btn-actualizar"
-                        disabled={invertirSaving || !!inversionModal || !online}
+                        disabled={invertirSaving || !!inversionModal}
                       >
                         Mover dinero a base del administrador
                       </button>
@@ -989,7 +985,6 @@ export default function GestionFinancieraPageContent() {
           titulo="Confirmar ingreso a base"
           labelConfirmar="Sí, registrar ingreso"
           confirmando={ingresoSaving}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarIngresoMarcado}
           onConfirmacionMarcadaChange={setConfirmarIngresoMarcado}
           labelConfirmacion={
@@ -1033,7 +1028,6 @@ export default function GestionFinancieraPageContent() {
           titulo="Confirmar inversión"
           labelConfirmar="Sí, registrar inversión"
           confirmando={invertirSaving}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarInversionMarcado}
           onConfirmacionMarcadaChange={setConfirmarInversionMarcado}
           labelConfirmacion={

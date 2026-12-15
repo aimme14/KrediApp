@@ -1,5 +1,9 @@
 "use client";
 
+import { agregarFaltantes, diaColombia, marcasDe, pagoDesde } from "@/lib/offline/overlay";
+import { datosConocidos } from "@/lib/offline/referencia";
+import type { Operacion } from "@/lib/offline/tipos";
+import { useOperacionesEnVivo } from "@/lib/offline/usar";
 import { useEffect, useMemo, useState } from "react";
 import {
   collectionGroup,
@@ -81,9 +85,48 @@ function mapDoc(id: string, d: Record<string, unknown>): PagoDiarioAdminItem {
   };
 }
 
+/** Agrega los movimientos de ese día que siguen en el dispositivo y marca los anulados. */
+function conMovimientosLocales(
+  pagos: PagoDiarioAdminItem[],
+  operaciones: Operacion[],
+  fechaDia: string
+): PagoDiarioAdminItem[] {
+  if (operaciones.length === 0) return pagos;
+  const { rutas } = datosConocidos();
+  const nuevos = marcasDe(operaciones)
+    .filter((o) => diaColombia(o.creadaEn) === fechaDia)
+    .map((o) => {
+      const p = pagoDesde(o);
+      return {
+        ...p,
+        prestamoId: o.contexto.prestamoId ?? "",
+        clienteNombre: o.contexto.clienteNombre ?? "—",
+        rutaId: o.contexto.rutaId ?? "",
+        rutaNombre: rutas.find((r) => r.id === o.contexto.rutaId)?.nombre ?? "—",
+        empleadoId: "",
+        cobradoPorRol: "admin",
+        estado: "activo" as const,
+        evidencia: null,
+        motivoNoPago: p.motivoNoPago ?? null,
+        motivoPerdida: p.motivoPerdida ?? null,
+      };
+    });
+  const anulados = new Set(
+    operaciones.filter((o) => o.tipo === "anular_pago").map((o) => o.objetivoId)
+  );
+  return agregarFaltantes(pagos, nuevos).map((p) =>
+    anulados.has(p.id) ? { ...p, estado: "anulado" as const } : p
+  );
+}
+
 export function usePagosDiariosAdmin(fechaDia: string) {
   const { user, profile } = useAuth();
-  const [pagos, setPagos] = useState<PagoDiarioAdminItem[]>([]);
+  const [pagosServidor, setPagos] = useState<PagoDiarioAdminItem[]>([]);
+  const operaciones = useOperacionesEnVivo();
+  const pagos = useMemo(
+    () => conMovimientosLocales(pagosServidor, operaciones, fechaDia),
+    [pagosServidor, operaciones, fechaDia]
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 

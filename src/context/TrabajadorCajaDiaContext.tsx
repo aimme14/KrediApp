@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import {
   createContext,
   useCallback,
@@ -32,6 +33,8 @@ import {
   type CobrosDelDiaEmpleadoResponse,
 } from "@/lib/empresa-api";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
+import { useAlCambiarCola, useCola } from "@/lib/offline/usar";
+import { deltasCaja, vigentes } from "@/lib/offline/overlay";
 
 export type TrabajadorCajaDiaContextValue = {
   fechaDia: string;
@@ -59,9 +62,9 @@ export function TrabajadorCajaDiaProvider({ children }: { children: ReactNode })
   const [error, setError] = useState<string | null>(null);
   const [periodoStart, setPeriodoStart] = useState<Date | null>(null);
   const [periodoEnd, setPeriodoEnd] = useState<Date | null>(null);
-  const [cajaEmpleadoRT, setCajaEmpleadoRT] = useState<number | null>(null);
-  const [cobrosEfectivoRT, setCobrosEfectivoRT] = useState<number | null>(null);
-  const [gastosRT, setGastosRT] = useState<number | null>(null);
+  const [cajaServidor, setCajaEmpleadoRT] = useState<number | null>(null);
+  const [cobrosServidor, setCobrosEfectivoRT] = useState<number | null>(null);
+  const [gastosServidor, setGastosRT] = useState<number | null>(null);
   const [prestamosRT, setPrestamosRT] = useState<number | null>(null);
 
   const refresh = useCallback(async () => {
@@ -74,7 +77,7 @@ export function TrabajadorCajaDiaProvider({ children }: { children: ReactNode })
     setLoading(true);
     setError(null);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const res = await getCobrosDelDiaEmpleado(token);
       setData(res);
       if (res.fechaDesdeISO) setPeriodoStart(new Date(res.fechaDesdeISO));
@@ -211,6 +214,21 @@ export function TrabajadorCajaDiaProvider({ children }: { children: ReactNode })
     refresh,
     subscriptionsReady,
   ]);
+
+  useAlCambiarCola(refresh);
+
+  const { operaciones } = useCola();
+  const local = useMemo(() => {
+    const ops = vigentes(operaciones, Infinity);
+    const total = (tipo: "pago" | "crear_gasto") =>
+      Math.abs(deltasCaja(ops.filter((o) => o.tipo === tipo)).empleado);
+    return { caja: deltasCaja(ops).empleado, cobros: total("pago"), gastos: total("crear_gasto") };
+  }, [operaciones]);
+  const sumar = (valor: number | null, delta: number) =>
+    valor === null ? null : Math.round((valor + delta) * 100) / 100;
+  const cajaEmpleadoRT = sumar(cajaServidor, local.caja);
+  const cobrosEfectivoRT = sumar(cobrosServidor, local.cobros);
+  const gastosRT = sumar(gastosServidor, local.gastos);
 
   const value = useMemo(
     (): TrabajadorCajaDiaContextValue => ({

@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { listGastos, createGasto, type GastoItem } from "@/lib/empresa-api";
@@ -14,7 +15,6 @@ import {
   fechaDiaColombiaHoy,
   formatoFechaGastoColombia,
 } from "@/lib/colombia-day-bounds";
-import { OFFLINE_MSG, useOnline } from "@/hooks/useOnline";
 import dynamic from "next/dynamic";
 
 const ModalConfirmar = dynamic(
@@ -122,7 +122,6 @@ function CloseIcon() {
 
 export default function GastosJefePageContent() {
   const { user, profile } = useAuth();
-  const online = useOnline();
   const [gastos, setGastos] = useState<GastoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -170,7 +169,7 @@ export default function GastosJefePageContent() {
 
   const loadGastos = useCallback(async () => {
     if (!user) return;
-    const token = await user.getIdToken();
+    const token = await obtenerToken(user);
     listGastos(token)
       .then(setGastos)
       .catch((e) => setError(e instanceof Error ? e.message : "Error al cargar gastos"))
@@ -255,10 +254,6 @@ export default function GastosJefePageContent() {
 
   const handleRevisarGasto = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !profile) return;
     const montoNum = interiorDecimalCOPToNumber(monto);
     if (isNaN(montoNum) || montoNum <= 0) {
@@ -282,10 +277,6 @@ export default function GastosJefePageContent() {
   };
 
   const handleEjecutarGasto = async (data: PendingGastoData) => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !profile) return;
     setError(null);
     setCreating(true);
@@ -300,7 +291,7 @@ export default function GastosJefePageContent() {
           maxSizeMB: 2,
         });
       }
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await createGasto(token, {
         descripcion: data.motivo,
         monto: data.monto,
@@ -484,7 +475,7 @@ export default function GastosJefePageContent() {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={creating || showModalGasto || !online}
+                disabled={creating || showModalGasto}
                 aria-busy={creating}
               >
                 {creating ? "Guardando..." : "Registrar gasto"}
@@ -624,7 +615,6 @@ export default function GastosJefePageContent() {
           titulo="Confirmar gasto"
           labelConfirmar="Sí, registrar gasto"
           confirmando={creating}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarGastoMarcado}
           onConfirmacionMarcadaChange={setConfirmarGastoMarcado}
           labelConfirmacion={

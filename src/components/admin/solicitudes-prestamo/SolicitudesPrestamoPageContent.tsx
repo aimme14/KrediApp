@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { obtenerToken } from "@/lib/offline/token";
+import { useOperacionesEnVivo } from "@/lib/offline/usar";
+import { useMemo, useEffect, useState } from "react";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase";
@@ -13,7 +15,6 @@ import {
   rechazarSolicitudPrestamo,
   type SolicitudPrestamoApi,
 } from "@/lib/empresa-api";
-import { OFFLINE_MSG, useOnline } from "@/hooks/useOnline";
 import dynamic from "next/dynamic";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 
@@ -32,8 +33,17 @@ function formatMonto(n: number): string {
 
 export default function SolicitudesPrestamoPageContent() {
   const { user, profile } = useAuth();
-  const online = useOnline();
-  const [solicitudes, setSolicitudes] = useState<SolicitudPrestamoApi[]>([]);
+  const [solicitudesServidor, setSolicitudes] = useState<SolicitudPrestamoApi[]>([]);
+  const operaciones = useOperacionesEnVivo();
+  /** Las ya resueltas desde este dispositivo salen de la lista aunque falte enviarlas. */
+  const solicitudes = useMemo(() => {
+    const resueltas = new Set(
+      operaciones
+        .filter((o) => o.tipo === "aprobar_solicitud" || o.tipo === "rechazar_solicitud")
+        .map((o) => o.objetivoId)
+    );
+    return solicitudesServidor.filter((s) => !resueltas.has(s.id));
+  }, [solicitudesServidor, operaciones]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [accionId, setAccionId] = useState<string | null>(null);
@@ -94,27 +104,19 @@ export default function SolicitudesPrestamoPageContent() {
 
   const abrirModalAprobar = (solicitud: SolicitudPrestamoApi) => {
     if (accionId !== null) return;
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     setError(null);
     setConfirmarAprobarMarcado(false);
     setSolicitudModalAprobar(solicitud);
   };
 
   const handleEjecutarAprobar = async () => {
-    if (!online) {
-      setError(OFFLINE_MSG);
-      return;
-    }
     if (!user || !solicitudModalAprobar) return;
     const solicitudId = solicitudModalAprobar.id;
     setAccionId(solicitudId);
     setAccion("aprobar");
     setError(null);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await aprobarSolicitudPrestamo(token, solicitudId);
       setSolicitudModalAprobar(null);
       setConfirmarAprobarMarcado(false);
@@ -132,7 +134,7 @@ export default function SolicitudesPrestamoPageContent() {
     setAccion("rechazar");
     setError(null);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await rechazarSolicitudPrestamo(token, solicitudId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error al rechazar");
@@ -247,7 +249,7 @@ export default function SolicitudesPrestamoPageContent() {
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={accionId !== null || !online}
+                    disabled={accionId !== null}
                     onClick={() => abrirModalAprobar(s)}
                   >
                     {accionId === s.id && accion === "aprobar" ? "Aprobando..." : "Aprobar"}
@@ -272,7 +274,6 @@ export default function SolicitudesPrestamoPageContent() {
           titulo="Confirmar aprobación"
           labelConfirmar="Sí, aprobar solicitud"
           confirmando={aprobandoModal}
-          confirmarDeshabilitado={!online}
           confirmacionMarcada={confirmarAprobarMarcado}
           onConfirmacionMarcadaChange={setConfirmarAprobarMarcado}
           labelConfirmacion={

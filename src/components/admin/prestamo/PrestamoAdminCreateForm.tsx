@@ -60,7 +60,6 @@ export type PrestamoAdminCreateFormProps = {
   onConfirmarMontoAltoChange: (checked: boolean) => void;
   requiereConfirmarMonto: boolean;
   creating: boolean;
-  online: boolean;
   onSubmit: () => void;
   onClose: () => void;
 };
@@ -103,7 +102,6 @@ export default function PrestamoAdminCreateForm({
   onConfirmarMontoAltoChange,
   requiereConfirmarMonto,
   creating,
-  online,
   onSubmit,
   onClose,
 }: PrestamoAdminCreateFormProps) {
@@ -453,9 +451,9 @@ export default function PrestamoAdminCreateForm({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={creating || !confirmarMontoAlto || !online}
+          disabled={creating || !confirmarMontoAlto}
           onClick={onSubmit}
-          aria-disabled={creating || !confirmarMontoAlto || !online}
+          aria-disabled={creating || !confirmarMontoAlto}
         >
           {creating ? "Creando..." : "Crear préstamo"}
         </button>

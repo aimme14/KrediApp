@@ -1,12 +1,12 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
 import { useAdminDashboard } from "@/context/AdminDashboardContext";
 import { asignarBaseEmpleadoDesdeRuta } from "@/lib/empresa-api";
 import { formatMontoEnteroInput, parseMontoEnteroFormatted } from "@/lib/monto-input-es";
-import { guardOfflineWrite, useOnline } from "@/hooks/useOnline";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 
 type AsignarBasePendiente = {
@@ -34,7 +34,6 @@ function initialsFromNombre(nombre: string): string {
 
 export default function RutaDelDiaAdminPageContent() {
   const { user, profile } = useAuth();
-  const online = useOnline();
   const { rutasConEmpleados, loading, error: ctxError } = useAdminDashboard();
 
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +70,6 @@ export default function RutaDelDiaAdminPageContent() {
     empleadoNombre: string,
     rutaNombre: string
   ) => {
-    if (!guardOfflineWrite(online, setError)) return;
     const key = asignarKey(rutaId, empleadoUid);
     const monto = parseMontoEnteroFormatted(montosAsignar[key] ?? "");
     if (!Number.isFinite(monto) || monto <= 0) {
@@ -84,13 +82,12 @@ export default function RutaDelDiaAdminPageContent() {
   };
 
   const ejecutarAsignacionConfirmada = async () => {
-    if (!guardOfflineWrite(online, setError)) return;
     if (!user || !confirmModal) return;
     const { rutaId, empleadoUid, monto } = confirmModal;
     const key = asignarKey(rutaId, empleadoUid);
     setAsignandoKey(key);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await asignarBaseEmpleadoDesdeRuta(token, rutaId, { empleadoUid, monto });
       setMontosAsignar((prev) => ({ ...prev, [key]: "" }));
       setSuccessMsg("Base asignada correctamente a la caja del trabajador.");
@@ -217,7 +214,7 @@ export default function RutaDelDiaAdminPageContent() {
                               inputMode="decimal"
                               placeholder="Ej: 150000"
                               value={montosAsignar[key] ?? ""}
-                              disabled={busy || !!confirmModal || !online}
+                              disabled={busy || !!confirmModal}
                               onChange={(e) =>
                                 setMontosAsignar((prev) => ({
                                   ...prev,
@@ -229,7 +226,7 @@ export default function RutaDelDiaAdminPageContent() {
                           <button
                             type="button"
                             className="btn btn-primary ruta-dia-emp-btn"
-                            disabled={busy || !!confirmModal || (r.cajaRuta ?? 0) <= 0 || !online}
+                            disabled={busy || !!confirmModal || (r.cajaRuta ?? 0) <= 0}
                             onClick={() =>
                               abrirConfirmacionAsignar(r.id, emp.uid, emp.nombre, r.nombre)
                             }
@@ -290,7 +287,7 @@ export default function RutaDelDiaAdminPageContent() {
               type="button"
               className="btn btn-secondary"
               onClick={cerrarModalConfirmacion}
-              disabled={!!asignandoKey || !online}
+              disabled={!!asignandoKey}
             >
               Cancelar
             </button>
@@ -298,7 +295,7 @@ export default function RutaDelDiaAdminPageContent() {
               type="button"
               className="btn btn-primary"
               onClick={() => void ejecutarAsignacionConfirmada()}
-              disabled={!!asignandoKey || !online}
+              disabled={!!asignandoKey}
               aria-busy={!!asignandoKey}
             >
               {asignandoKey ? "Asignando…" : "Confirmar asignación"}

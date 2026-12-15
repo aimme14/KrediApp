@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { listUsersByCreator } from "@/lib/users";
@@ -38,7 +39,7 @@ export default function PermisosPage() {
     setError(null);
     setTogglingUid(empleado.uid);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await setEmpleadoEnabled(token, empleado.uid, !empleado.enabled);
       setEmpleados((prev) =>
         prev.map((u) => (u.uid === empleado.uid ? { ...u, enabled: !u.enabled } : u))

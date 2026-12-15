@@ -5,6 +5,9 @@
 
 import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 import { storage } from "./firebase";
+import { hayAlmacen, obtenerAlmacen } from "./offline/almacen";
+import { FotoPerdida } from "./offline/cola";
+import { PREFIJO_FOTO } from "./offline/tipos";
 
 /** Formatos de imagen permitidos por defecto */
 export const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
@@ -153,12 +156,62 @@ export async function uploadImage(file: File, options: UploadImageOptions): Prom
   }
 
   const ext = fileParaSubir.name.split(".").pop() || "jpg";
-  const finalName = filename === "auto" ? `${Date.now()}.${ext}` : `${filename}.${ext}`;
-  const path = `${folder}/${ownerId}/${finalName}`;
 
+  // Evidencias de cobros y gastos: si no se pueden subir ahora, esperan en el
+  // dispositivo y se suben junto con su movimiento.
+  if (CARPETAS_CON_ESPERA.includes(folder) && hayAlmacen()) {
+    const id = crypto.randomUUID();
+    if (navigator.onLine) {
+      try {
+        return await conLimite(
+          subir(`${folder}/${ownerId}/${id}.${ext}`, fileParaSubir),
+          SUBIDA_TIMEOUT_MS
+        );
+      } catch (e) {
+        console.warn("[storage] la foto queda guardada en el dispositivo:", e);
+      }
+    }
+    await obtenerAlmacen().guardarFoto({
+      id,
+      uid: ownerId,
+      carpeta: folder,
+      blob: new Blob([await fileParaSubir.arrayBuffer()], { type: fileParaSubir.type }),
+      extension: ext,
+      creadaEn: Date.now(),
+    });
+    return `${PREFIJO_FOTO}${id}`;
+  }
+
+  const finalName = filename === "auto" ? `${Date.now()}.${ext}` : `${filename}.${ext}`;
+  return subir(`${folder}/${ownerId}/${finalName}`, fileParaSubir);
+}
+
+const CARPETAS_CON_ESPERA = ["pagos", "gastos"];
+const SUBIDA_TIMEOUT_MS = 25_000;
+
+async function subir(path: string, archivo: Blob): Promise<string> {
+  if (!storage) throw new Error("Firebase Storage no está disponible");
   const storageRef = ref(storage, path);
-  await uploadBytes(storageRef, fileParaSubir, { contentType: fileParaSubir.type });
+  await uploadBytes(storageRef, archivo, { contentType: archivo.type });
   return getDownloadURL(storageRef);
+}
+
+/** Firebase reintenta durante minutos sin avisar: aquí se corta antes. */
+function conLimite<T>(promesa: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const reloj = setTimeout(() => reject(new Error("La subida tardó demasiado")), ms);
+    promesa.then(resolve, reject).finally(() => clearTimeout(reloj));
+  });
+}
+
+/** Sube una foto que esperaba conexión. Mismo nombre siempre: repetir no duplica. */
+export async function subirFotoGuardada(id: string): Promise<string> {
+  const foto = await obtenerAlmacen().foto(id);
+  if (!foto) throw new FotoPerdida();
+  return conLimite(
+    subir(`${foto.carpeta}/${foto.uid}/${foto.id}.${foto.extension}`, foto.blob),
+    60_000
+  );
 }
 
 /**

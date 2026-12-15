@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { invertirCajaJefe, transferirBaseEmpresaAAdmin } from "@/lib/capital";
@@ -67,7 +68,7 @@ export function ModalConfirmarInversion({
     setModalError(null);
     setSaving(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       if (inversion.tipo === "empresa") {
         const idempotencyKey = idem.obtener(`empresa:${inversion.monto}`);
         const data = await invertirCajaJefe(token, {

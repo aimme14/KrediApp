@@ -1,5 +1,6 @@
 "use client";
 
+import { obtenerToken } from "@/lib/offline/token";
 import { useState, useMemo, useEffect, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { useAuth } from "@/context/AuthContext";
@@ -24,7 +25,6 @@ import { MOTIVOS_NO_PAGO, formatCurrencyCobro } from "@/lib/cobrar-utils";
 import { filtrarClientesParaExport } from "@/lib/export-clientes";
 import { getEmpresa } from "@/lib/empresa";
 import { ExportClientesModal } from "@/components/ExportClientesModal";
-import { guardOfflineWrite, OFFLINE_MSG, useOnline } from "@/hooks/useOnline";
 import { useIsPhoneViewport } from "@/hooks/useIsPhoneViewport";
 import { isAdminPanelRole } from "@/lib/admin-panel-role";
 
@@ -75,7 +75,6 @@ function esBusquedaExactaServidor(q: string): boolean {
 
 export default function ClienteAdminPageContent() {
   const { user, profile } = useAuth();
-  const online = useOnline();
   const isPhone = useIsPhoneViewport();
   const { rutas } = useAdminDashboard();
   const { clientes, refresh: refreshLista } = useTrabajadorLista();
@@ -228,14 +227,10 @@ export default function ClienteAdminPageContent() {
 
   const handleBuscarEnServidor = useCallback(async () => {
     if (!user || !esBusquedaExactaServidor(filtroNombre)) return;
-    if (!online) {
-      setErrorBusquedaServidor(OFFLINE_MSG);
-      return;
-    }
     setBuscandoServidor(true);
     setErrorBusquedaServidor(null);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       const found = await searchClientes(token, filtroNombre.trim());
       setHallazgosServidor(found);
       setBusquedaServidorQ(filtroNombre.trim());
@@ -249,7 +244,7 @@ export default function ClienteAdminPageContent() {
     } finally {
       setBuscandoServidor(false);
     }
-  }, [user, filtroNombre, online]);
+  }, [user, filtroNombre]);
 
   useEffect(() => {
     if (!profile?.empresaId) return;
@@ -292,7 +287,6 @@ export default function ClienteAdminPageContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!guardOfflineWrite(online, setError)) return;
     if (!user) return;
     if (!rutaId.trim()) {
       setError("Debes seleccionar una ruta");
@@ -301,7 +295,7 @@ export default function ClienteAdminPageContent() {
     setError(null);
     setCreating(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await createCliente(token, {
         nombre: nombre.trim(),
         ubicacion: ubicacion.trim() || undefined,
@@ -327,7 +321,6 @@ export default function ClienteAdminPageContent() {
 
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!guardOfflineWrite(online, setEditError)) return;
     if (!user || !clienteEditando) return;
     if (!editNombre.trim()) {
       setEditError("El nombre es obligatorio");
@@ -336,7 +329,7 @@ export default function ClienteAdminPageContent() {
     setEditError(null);
     setSavingEdit(true);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await updateCliente(token, clienteEditando.id, {
         nombre: editNombre.trim(),
         ubicacion: editUbicacion.trim(),
@@ -358,7 +351,6 @@ export default function ClienteAdminPageContent() {
       setError("No se puede eliminar un cliente con préstamo activo");
       return;
     }
-    if (!guardOfflineWrite(online, setError)) return;
     if (!user) return;
     const ok = window.confirm(
       `¿Eliminar a «${c.nombre}»?\nEsta acción no se puede deshacer.`
@@ -367,7 +359,7 @@ export default function ClienteAdminPageContent() {
     setError(null);
     setEliminandoId(c.id);
     try {
-      const token = await user.getIdToken();
+      const token = await obtenerToken(user);
       await deleteCliente(token, c.id);
       if (clienteEditando?.id === c.id) cerrarEdicion();
       await refreshLista();
@@ -391,16 +383,11 @@ export default function ClienteAdminPageContent() {
           return;
         }
       }
-      if (!online) {
-        setHistorialError(OFFLINE_MSG);
-        setHistorialLoading(false);
-        return;
-      }
       setHistorialLoading(true);
       setHistorialError(null);
       setHistorialDesdeCache(false);
       try {
-        const token = await user.getIdToken();
+        const token = await obtenerToken(user);
         const pagos = await listHistorialPagosCliente(token, cliente.id);
         setHistorialPagos(pagos);
         setHistorialPagosCache(cliente.id, pagos);
@@ -413,7 +400,7 @@ export default function ClienteAdminPageContent() {
         setHistorialLoading(false);
       }
     },
-    [user, online]
+    [user]
   );
 
   const abrirHistorial = useCallback(
@@ -534,8 +521,7 @@ export default function ClienteAdminPageContent() {
               </select>
             </div>
             {error && <p className="error-msg">{error}</p>}
-            {!online && !error && <p className="error-msg" role="alert">{OFFLINE_MSG}</p>}
-            <button type="submit" className="btn btn-primary" disabled={creating || !online}>
+            <button type="submit" className="btn btn-primary" disabled={creating}>
               {creating ? "Creando..." : "Crear cliente"}
             </button>
           </form>
@@ -682,7 +668,7 @@ export default function ClienteAdminPageContent() {
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={buscandoServidor || !online}
+                      disabled={buscandoServidor}
                       onClick={() => void handleBuscarEnServidor()}
                     >
                       {buscandoServidor ? "Buscando…" : "Buscar en servidor"}
@@ -772,7 +758,7 @@ export default function ClienteAdminPageContent() {
                           onHistorial={() => abrirHistorial(c)}
                           onEliminar={() => handleEliminarCliente(c)}
                           eliminarDisabled={
-                            c.prestamo_activo || eliminandoId === c.id || !online
+                            c.prestamo_activo || eliminandoId === c.id
                           }
                           eliminarTitle={
                             c.prestamo_activo
@@ -811,7 +797,7 @@ export default function ClienteAdminPageContent() {
                           type="button"
                           className="admin-clientes-edit-btn admin-clientes-delete-btn"
                           onClick={() => handleEliminarCliente(c)}
-                          disabled={c.prestamo_activo || eliminandoId === c.id || !online}
+                          disabled={c.prestamo_activo || eliminandoId === c.id}
                           aria-label={
                             c.prestamo_activo
                               ? `No se puede eliminar a ${c.nombre}: tiene préstamo activo`
@@ -959,7 +945,7 @@ export default function ClienteAdminPageContent() {
                 <button
                   type="submit"
                   className="btn btn-primary"
-                  disabled={savingEdit || !online}
+                  disabled={savingEdit}
                   aria-busy={savingEdit}
                 >
                   {savingEdit ? "Guardando…" : "Guardar cambios"}
@@ -999,7 +985,7 @@ export default function ClienteAdminPageContent() {
                 type="button"
                 className="btn btn-secondary admin-hist-refresh"
                 onClick={recargarHistorial}
-                disabled={historialLoading || !online}
+                disabled={historialLoading}
                 title="Volver a consultar en el servidor"
               >
                 {historialLoading ? "Actualizando…" : "Actualizar"}
