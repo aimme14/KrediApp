@@ -12,6 +12,7 @@ import {
   USERS_COLLECTION,
 } from "@/lib/empresas-db";
 import { computeCapitalRutaFromRutaFields } from "@/lib/capital-formulas";
+import type { MarcaCommit } from "@/lib/financial-idempotency";
 import { upsertCapitalRutaSnapshot } from "@/lib/capital-ruta-snapshot";
 
 export type InvertirRutaEnCajaAdminResult = {
@@ -28,7 +29,8 @@ export async function invertirRutaEnCajaAdmin(
   empresaId: string,
   adminUid: string,
   rutaId: string,
-  monto: number
+  monto: number,
+  marca?: MarcaCommit
 ): Promise<InvertirRutaEnCajaAdminResult> {
   if (!empresaId || !rutaId) throw new Error("Datos incompletos");
   if (monto <= 0) throw new Error("El monto debe ser mayor a 0");
@@ -95,6 +97,8 @@ export async function invertirRutaEnCajaAdmin(
       capitalTotal: nuevoCapitalTotal,
       ultimaActualizacion: now,
     });
+
+    marca?.(tx);
 
     return {
       cajaAdmin: nuevaCajaAdmin,

@@ -8,12 +8,11 @@ import {
 import { PAGOS_SUBCOLLECTION } from "@/lib/empresas-db";
 import { TIPO_PAGO_PASA_MAS_TARDE } from "@/lib/pasa-mas-tarde-constants";
 
-export function boundsHoyColombiaTimestamps(): {
+export function boundsDiaColombiaTimestamps(fechaDia: string): {
   start: Timestamp;
   end: Timestamp;
   fechaDia: string;
 } {
-  const fechaDia = fechaDiaColombiaHoy();
   const startDate = inicioDiaColombiaUtc(fechaDia);
   const endDate = finDiaColombiaUtc(fechaDia);
   if (!startDate || !endDate) {
@@ -26,13 +25,21 @@ export function boundsHoyColombiaTimestamps(): {
   };
 }
 
-/** Anula marcadores «pasa más tarde» activos del día (Colombia) en la misma transacción. */
+export function boundsHoyColombiaTimestamps() {
+  return boundsDiaColombiaTimestamps(fechaDiaColombiaHoy());
+}
+
+/**
+ * Anula marcadores «pasa más tarde» activos del día (Colombia) en la misma transacción.
+ * `fechaDia`: día del cobro; difiere de hoy en los registrados sin conexión.
+ */
 export async function anularPasaMasTardeHoyEnTx(
   tx: Transaction,
   prestamoRef: DocumentReference,
-  now: Date
+  now: Date,
+  fechaDia: string = fechaDiaColombiaHoy()
 ): Promise<number> {
-  const { start, end } = boundsHoyColombiaTimestamps();
+  const { start, end } = boundsDiaColombiaTimestamps(fechaDia);
   const snap = await tx.get(
     prestamoRef
       .collection(PAGOS_SUBCOLLECTION)

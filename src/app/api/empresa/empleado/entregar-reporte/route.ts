@@ -3,6 +3,8 @@ import { getAdminFirestore, getAdminMessaging } from "@/lib/firebase-admin";
 import { getApiUser } from "@/lib/api-auth";
 import { crearSolicitudEntregaReporte } from "@/lib/solicitud-entrega-reporte-admin";
 import { notifyAdminEntregaReporte } from "@/lib/fcm-notify-admin";
+import { idDocumentoDesdeClave } from "@/lib/financial-idempotency";
+import { runIdempotentRoute } from "@/lib/idempotent-route";
 
 const MAX_COMENTARIO_REPORTE = 2000;
 
@@ -20,7 +22,10 @@ export async function POST(request: NextRequest) {
   }
 
   let comentarioTrimmed: string | null = null;
-  const body = (await request.json().catch(() => ({}))) as { comentario?: unknown };
+  const body = (await request.json().catch(() => ({}))) as {
+    comentario?: unknown;
+    idempotencyKey?: unknown;
+  };
   if (body?.comentario !== undefined && body.comentario !== null) {
     if (typeof body.comentario !== "string") {
       return NextResponse.json({ error: "El comentario debe ser texto" }, { status: 400 });
@@ -36,48 +41,58 @@ export async function POST(request: NextRequest) {
   }
 
   const db = getAdminFirestore();
-  try {
-    const result = await crearSolicitudEntregaReporte(
-      db,
-      apiUser.empresaId,
-      apiUser.uid,
-      comentarioTrimmed
-    );
-
-    void (async () => {
+  return runIdempotentRoute({
+    db,
+    empresaId: apiUser.empresaId,
+    key: body.idempotencyKey,
+    endpoint: "entregar-reporte",
+    uid: apiUser.uid,
+    handler: async (marca) => {
       try {
-        if (result.adminId?.trim()) {
-          await notifyAdminEntregaReporte(getAdminMessaging(), {
-            adminUid: result.adminId,
-            empresaId: apiUser.empresaId,
-            empleadoNombre: result.empleadoNombre ?? "Trabajador",
-            monto: result.montoAlSolicitar,
-            solicitudId: result.solicitudId,
-            rutaNombre: result.rutaNombre ?? "",
-          });
-        }
-      } catch (e) {
-        console.warn("[fcm] notify admin entrega reporte:", e);
-      }
-    })();
+        const result = await crearSolicitudEntregaReporte(
+          db,
+          apiUser.empresaId,
+          apiUser.uid,
+          comentarioTrimmed,
+          { solicitudId: idDocumentoDesdeClave(body.idempotencyKey), marca }
+        );
 
-    return NextResponse.json({
-      ok: true,
-      solicitudId: result.solicitudId,
-      montoAlSolicitar: result.montoAlSolicitar,
-      rutaId: result.rutaId,
-      mensaje:
-         "",
-    });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : "Error al solicitar entrega de reporte";
-    const status =
-      msg.includes("No hay efectivo") ||
-      msg.includes("Ya enviaste") ||
-      msg.includes("No tienes") ||
-      msg.includes("no tiene administrador")
-        ? 400
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
-  }
+        void (async () => {
+          try {
+            if (result.adminId?.trim()) {
+              await notifyAdminEntregaReporte(getAdminMessaging(), {
+                adminUid: result.adminId,
+                empresaId: apiUser.empresaId,
+                empleadoNombre: result.empleadoNombre ?? "Trabajador",
+                monto: result.montoAlSolicitar,
+                solicitudId: result.solicitudId,
+                rutaNombre: result.rutaNombre ?? "",
+              });
+            }
+          } catch (e) {
+            console.warn("[fcm] notify admin entrega reporte:", e);
+          }
+        })();
+
+        return NextResponse.json({
+          ok: true,
+          solicitudId: result.solicitudId,
+          montoAlSolicitar: result.montoAlSolicitar,
+          rutaId: result.rutaId,
+          mensaje:
+             "",
+        });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Error al solicitar entrega de reporte";
+        const status =
+          msg.includes("No hay efectivo") ||
+          msg.includes("Ya enviaste") ||
+          msg.includes("No tienes") ||
+          msg.includes("no tiene administrador")
+            ? 400
+            : 500;
+        return NextResponse.json({ error: msg }, { status });
+      }
+    },
+  });
 }

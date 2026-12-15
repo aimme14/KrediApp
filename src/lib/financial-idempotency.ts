@@ -9,7 +9,7 @@
  * no puedan reclamarlo a la vez.
  */
 
-import type { Firestore } from "firebase-admin/firestore";
+import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { FieldValue } from "firebase-admin/firestore";
 import {
   EMPRESAS_COLLECTION,
@@ -31,6 +31,63 @@ export type IdempotentOutcome = {
   status: number;
   payload: Record<string, unknown>;
 };
+
+/**
+ * Deja constancia de la operación dentro de la misma transacción que mueve el
+ * dinero. Debe llamarse después de todas las lecturas de la transacción.
+ */
+export type MarcaCommit = (
+  tx: Transaction,
+  respuesta?: Record<string, unknown>
+) => void;
+
+/** `codigo` de un 409 transitorio: otro intento con la misma clave sigue en curso. */
+export const CODIGO_EN_PROCESO = "EN_PROCESO";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * La clave del cliente sirve como id del documento que se crea. Así un cliente
+ * o préstamo registrado sin conexión conserva su id al sincronizarse y los
+ * movimientos posteriores que lo referencian siguen siendo válidos.
+ */
+export function idDocumentoDesdeClave(key: unknown): string | null {
+  const k = typeof key === "string" ? key.trim() : "";
+  return UUID_RE.test(k) ? k.toLowerCase() : null;
+}
+
+/**
+ * Sin esta marca quedaba una ventana: si el proceso moría (o fallaba un paso
+ * secundario) entre el commit y `finishIdempotentOperation`, un reintento
+ * tardío volvía a mover el dinero.
+ */
+export function crearMarcaCommit(params: {
+  db: Firestore;
+  empresaId: string;
+  key?: string | null;
+}): MarcaCommit {
+  const key = cleanKey(params.key);
+  if (!key) return () => {};
+  const ref = operationRef(params.db, params.empresaId, key);
+  return (tx, respuesta) => {
+    tx.set(
+      ref,
+      { comprometida: true, comprometidaEn: new Date(), respuestaTx: respuesta ?? { ok: true } },
+      { merge: true }
+    );
+  };
+}
+
+/** Respuesta de una operación cuyo dinero ya se movió; `null` si no consta commit. */
+function respuestaComprometida(
+  data: Record<string, unknown> | undefined
+): Record<string, unknown> | null {
+  if (data?.comprometida !== true) return null;
+  return (
+    (data.response as Record<string, unknown> | undefined) ??
+    (data.respuestaTx as Record<string, unknown> | undefined) ?? { ok: true }
+  );
+}
 
 /**
  * Un lock `processing` más viejo que esto se considera huérfano (el proceso que
@@ -108,6 +165,18 @@ export async function startIdempotentOperation(params: {
 
     const data = snap.data() as Record<string, unknown>;
 
+    // La clave pertenece a otra operación: no revelar ni repetir su resultado.
+    if (
+      (typeof data.uid === "string" && data.uid !== params.uid) ||
+      (typeof data.endpoint === "string" && data.endpoint !== params.endpoint)
+    ) {
+      return {
+        replay: true,
+        status: 409,
+        payload: { error: "La clave de esta operación ya se usó en otra." },
+      };
+    }
+
     // Solo los éxitos son terminales: un fallo debe poder reintentarse con la
     // misma clave una vez corregida la causa (p. ej. tras fondear la caja).
     if (
@@ -122,6 +191,11 @@ export async function startIdempotentOperation(params: {
       };
     }
 
+    const comprometida = respuestaComprometida(data);
+    if (comprometida) {
+      return { replay: true, status: 200, payload: comprometida };
+    }
+
     const attempts = typeof data.attempts === "number" ? data.attempts : 0;
     const lockVencido = nowMs - toMillis(data.createdAt) > PROCESSING_TTL_MS;
 
@@ -133,7 +207,10 @@ export async function startIdempotentOperation(params: {
     return {
       replay: true,
       status: 409,
-      payload: { error: "Operación en proceso. Reintenta en unos segundos." },
+      payload: {
+        error: "Operación en proceso. Reintenta en unos segundos.",
+        codigo: CODIGO_EN_PROCESO,
+      },
     };
   });
 }
@@ -141,24 +218,28 @@ export async function startIdempotentOperation(params: {
 /**
  * Cierra la operación. Los éxitos quedan cacheados; los fallos liberan la
  * clave para permitir un reintento legítimo.
+ *
+ * Devuelve el resultado que debe ver el cliente: si el dinero ya se movió y lo
+ * que falló fue un paso posterior, es un éxito aunque `result` diga lo contrario.
  */
 export async function finishIdempotentOperation(params: {
   db: Firestore;
   empresaId: string;
   key?: string | null;
   result: StoredResult;
-}): Promise<void> {
+}): Promise<IdempotentOutcome> {
+  const { status, payload } = params.result;
   const key = cleanKey(params.key);
-  if (!key) return;
+  if (!key) return { status, payload };
   const ref = operationRef(params.db, params.empresaId, key);
 
   if (!params.result.ok) {
-    await releaseIdempotentOperation({
+    const comprometida = await releaseIdempotentOperation({
       db: params.db,
       empresaId: params.empresaId,
       key,
     });
-    return;
+    return comprometida ? { status: 200, payload: comprometida } : { status, payload };
   }
 
   await ref.set(
@@ -171,21 +252,32 @@ export async function finishIdempotentOperation(params: {
     },
     { merge: true }
   );
+  return { status, payload };
 }
 
-/** Libera la clave sin cachear resultado (fallo de negocio o excepción). */
+/**
+ * Libera la clave sin cachear resultado (fallo de negocio o excepción).
+ * Si la operación ya se había confirmado no la libera: devuelve su respuesta.
+ */
 export async function releaseIdempotentOperation(params: {
   db: Firestore;
   empresaId: string;
   key?: string | null;
-}): Promise<void> {
+}): Promise<Record<string, unknown> | null> {
   const key = cleanKey(params.key);
-  if (!key) return;
+  if (!key) return null;
+  const ref = operationRef(params.db, params.empresaId, key);
   try {
-    await operationRef(params.db, params.empresaId, key).delete();
+    return await params.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const comprometida = respuestaComprometida(snap.data());
+      if (!comprometida) tx.delete(ref);
+      return comprometida;
+    });
   } catch (e) {
     // Si no se puede borrar, el TTL de `processing` lo recupera igualmente.
     console.warn("[idempotencia] No se pudo liberar la clave", key, e);
+    return null;
   }
 }
 
@@ -199,7 +291,7 @@ export async function runIdempotent(params: {
   key?: string | null;
   endpoint: string;
   uid: string;
-  handler: () => Promise<IdempotentOutcome>;
+  handler: (marca: MarcaCommit) => Promise<IdempotentOutcome>;
 }): Promise<IdempotentOutcome> {
   const { db, empresaId, key, endpoint, uid, handler } = params;
 
@@ -216,13 +308,14 @@ export async function runIdempotent(params: {
 
   let outcome: IdempotentOutcome;
   try {
-    outcome = await handler();
+    outcome = await handler(crearMarcaCommit({ db, empresaId, key }));
   } catch (e) {
-    await releaseIdempotentOperation({ db, empresaId, key });
+    const comprometida = await releaseIdempotentOperation({ db, empresaId, key });
+    if (comprometida) return { status: 200, payload: comprometida };
     throw e;
   }
 
-  await finishIdempotentOperation({
+  return finishIdempotentOperation({
     db,
     empresaId,
     key,
@@ -232,6 +325,4 @@ export async function runIdempotent(params: {
       payload: outcome.payload,
     },
   });
-
-  return outcome;
 }

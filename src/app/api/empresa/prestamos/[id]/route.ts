@@ -12,6 +12,7 @@ import {
 } from "@/lib/empresas-db";
 import { isAdminPanelApiUser } from "@/lib/admin-panel-role";
 import {
+  crearMarcaCommit,
   startIdempotentOperation,
   finishIdempotentOperation,
 } from "@/lib/financial-idempotency";
@@ -93,13 +94,13 @@ async function deleteHandler(
   }
 
   const finalize = async (status: number, payload: Record<string, unknown>) => {
-    await finishIdempotentOperation({
+    const final = await finishIdempotentOperation({
       db,
       empresaId,
       key: idempotencyKey,
       result: { ok: status < 400, status, payload },
     });
-    return NextResponse.json(payload, { status });
+    return NextResponse.json(final.payload, { status: final.status });
   };
 
   const pagosPreSnap = await prestamoRef
@@ -223,6 +224,8 @@ async function deleteHandler(
 
       // ── Eliminar el préstamo ──
       tx.delete(prestamoRef);
+
+      crearMarcaCommit({ db, empresaId, key: idempotencyKey })(tx, { ok: true, prestamoId });
 
       return { rutaId, clienteId, monto, nuevaCajaRuta };
     });

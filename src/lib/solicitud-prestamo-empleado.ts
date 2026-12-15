@@ -1,5 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { Timestamp } from "firebase-admin/firestore";
+import type { MarcaCommit } from "@/lib/financial-idempotency";
 import {
   EMPRESAS_COLLECTION,
   RUTAS_SUBCOLLECTION,
@@ -75,20 +76,19 @@ export async function crearSolicitudPrestamo(
     fechaInicio: string;
     fechaFinal: string;
     diasCobroModo?: string;
+    /** Id generado en el dispositivo; si falta, lo asigna Firestore. */
+    solicitudId?: string | null;
+    marca?: MarcaCommit;
   }
 ): Promise<{ solicitudId: string; adminId: string }> {
-  const existing = await db
+  const solicitudesCol = db
     .collection(EMPRESAS_COLLECTION)
     .doc(empresaId)
-    .collection(SOLICITUDES_PRESTAMO_SUBCOLLECTION)
+    .collection(SOLICITUDES_PRESTAMO_SUBCOLLECTION);
+  const pendientes = solicitudesCol
     .where("empleadoUid", "==", empleadoUid)
     .where("estado", "==", "pendiente")
-    .limit(1)
-    .get();
-
-  if (!existing.empty) {
-    throw new Error("Ya tienes una solicitud de préstamo pendiente. Espera la respuesta del administrador.");
-  }
+    .limit(1);
 
   const usuarioRef = db
     .collection(EMPRESAS_COLLECTION)
@@ -133,31 +133,42 @@ export async function crearSolicitudPrestamo(
   const clienteNombre = typeof clienteData.nombre === "string"
     ? clienteData.nombre.trim() : "—";
 
-  const ref = db
-    .collection(EMPRESAS_COLLECTION)
-    .doc(empresaId)
-    .collection(SOLICITUDES_PRESTAMO_SUBCOLLECTION)
-    .doc();
+  const ref = params.solicitudId
+    ? solicitudesCol.doc(params.solicitudId)
+    : solicitudesCol.doc();
 
-  await ref.set({
-    empleadoUid,
-    empleadoNombre,
-    clienteId: params.clienteId,
-    clienteNombre,
-    monto: params.monto,
-    interes: params.interes,
-    numeroCuotas: params.numeroCuotas,
-    modalidad: params.modalidad,
-    fechaInicio: params.fechaInicio,
-    fechaFinal: params.fechaFinal,
-    ...(params.diasCobroModo ? { diasCobroModo: params.diasCobroModo } : {}),
-    adminId,
-    rutaId,
-    estado: "pendiente" as EstadoSolicitudPrestamo,
-    motivoRechazo: null,
-    prestamoId: null,
-    creadaEn: Timestamp.now(),
-    resueltaEn: null,
+  await db.runTransaction(async (tx) => {
+    const existing = await tx.get(pendientes);
+    if (!existing.empty) {
+      throw new Error("Ya tienes una solicitud de préstamo pendiente. Espera la respuesta del administrador.");
+    }
+    tx.create(ref, {
+      empleadoUid,
+      empleadoNombre,
+      clienteId: params.clienteId,
+      clienteNombre,
+      monto: params.monto,
+      interes: params.interes,
+      numeroCuotas: params.numeroCuotas,
+      modalidad: params.modalidad,
+      fechaInicio: params.fechaInicio,
+      fechaFinal: params.fechaFinal,
+      ...(params.diasCobroModo ? { diasCobroModo: params.diasCobroModo } : {}),
+      adminId,
+      rutaId,
+      estado: "pendiente" as EstadoSolicitudPrestamo,
+      motivoRechazo: null,
+      prestamoId: null,
+      creadaEn: Timestamp.now(),
+      resueltaEn: null,
+    });
+    params.marca?.(tx, {
+      ok: true,
+      tipo: "solicitud",
+      solicitudId: ref.id,
+      requiereAprobacionAdmin: true,
+      mensaje: "Solicitud enviada. El administrador debe aprobarla para crear el préstamo.",
+    });
   });
 
   return { solicitudId: ref.id, adminId };
@@ -254,7 +265,8 @@ export async function rechazarSolicitudPrestamo(
   empresaId: string,
   adminUid: string,
   solicitudId: string,
-  motivoRechazo: string | null
+  motivoRechazo: string | null,
+  marca?: MarcaCommit
 ): Promise<void> {
   const solRef = db
     .collection(EMPRESAS_COLLECTION)
@@ -277,6 +289,7 @@ export async function rechazarSolicitudPrestamo(
       resueltaEn: Timestamp.now(),
       resueltaPorUid: adminUid,
     });
+    marca?.(tx);
   });
 }
 

@@ -3,6 +3,7 @@ import { getAdminFirestore } from "@/lib/firebase-admin";
 import { getApiUser } from "@/lib/api-auth";
 import { asignarBaseCajaRutaAEmpleado } from "@/lib/asignar-base-ruta-empleado-admin";
 import { isAdminPanelApiUser } from "@/lib/admin-panel-role";
+import { runIdempotent } from "@/lib/financial-idempotency";
 
 /** POST: traspasa efectivo de la base de la ruta (cajaRuta) a la base del trabajador. Solo admin dueño de la ruta. */
 export async function POST(
@@ -35,25 +36,36 @@ export async function POST(
   }
 
   const db = getAdminFirestore();
-  try {
-    const result = await asignarBaseCajaRutaAEmpleado(
-      db,
-      apiUser.empresaId,
-      apiUser.uid,
-      rutaId,
-      empleadoUid,
-      monto
-    );
-    return NextResponse.json(result);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : "Error al asignar base";
-    const status =
-      msg.includes("no está asignado") ||
-      msg.includes("Solo puedes") ||
-      msg.includes("Saldo insuficiente") ||
-      msg.includes("Datos incompletos")
-        ? 400
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
-  }
+  const outcome = await runIdempotent({
+    db,
+    empresaId: apiUser.empresaId,
+    key: typeof body.idempotencyKey === "string" ? body.idempotencyKey : null,
+    endpoint: `rutas:${rutaId}:asignar-base-empleado`,
+    uid: apiUser.uid,
+    handler: async (marca) => {
+      try {
+        const result = await asignarBaseCajaRutaAEmpleado(
+          db,
+          apiUser.empresaId,
+          apiUser.uid,
+          rutaId,
+          empleadoUid,
+          monto,
+          marca
+        );
+        return { status: 200, payload: { ...result } };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Error al asignar base";
+        const status =
+          msg.includes("no está asignado") ||
+          msg.includes("Solo puedes") ||
+          msg.includes("Saldo insuficiente") ||
+          msg.includes("Datos incompletos")
+            ? 400
+            : 500;
+        return { status, payload: { error: msg } };
+      }
+    },
+  });
+  return NextResponse.json(outcome.payload, { status: outcome.status });
 }

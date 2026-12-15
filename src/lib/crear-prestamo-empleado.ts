@@ -13,6 +13,7 @@ import { drainLedgerOutbox, enqueueLedgerOutboxInTx } from "@/lib/financial-ledg
 import { validarClienteElegibleParaPrestamo } from "@/lib/prestamo-aprobacion-empleado";
 import { resolveDiasCobroModoForCreate, validateFechaFinalRequired } from "@/lib/prestamo-fecha-final";
 import { fechaDiaColombiaHoy } from "@/lib/colombia-day-bounds";
+import type { MarcaCommit } from "@/lib/financial-idempotency";
 import type { ModalidadPago } from "@/types/firestore";
 
 export type CrearPrestamoEmpleadoParams = {
@@ -34,6 +35,9 @@ export type CrearPrestamoEmpleadoParams = {
   aprobacionTipo: "automatica" | "admin";
   aprobadoPorAdmin?: string | null;
   montoUltimoPrestamoReferencia?: number | null;
+  /** Id generado en el dispositivo (registro sin conexión). Si falta, lo asigna Firestore. */
+  prestamoId?: string | null;
+  marca?: MarcaCommit;
 };
 
 export type CrearPrestamoEmpleadoResult = {
@@ -83,11 +87,13 @@ export async function crearPrestamoEmpleado(
   const inicio = new Date(fechaInicioYmd);
   inicio.setHours(0, 0, 0, 0);
 
-  const prestamoRef = db
+  const prestamosCol = db
     .collection(EMPRESAS_COLLECTION)
     .doc(empresaId)
-    .collection(PRESTAMOS_SUBCOLLECTION)
-    .doc();
+    .collection(PRESTAMOS_SUBCOLLECTION);
+  const prestamoRef = params.prestamoId
+    ? prestamosCol.doc(params.prestamoId)
+    : prestamosCol.doc();
 
   const clienteRef = db
     .collection(EMPRESAS_COLLECTION)
@@ -144,7 +150,7 @@ export async function crearPrestamoEmpleado(
 
     const clienteMoroso = clienteSnapTx.data()?.moroso === true;
 
-    tx.set(prestamoRef, {
+    tx.create(prestamoRef, {
       clienteId: clienteId.trim(),
       clienteNombre,
       rutaId,
@@ -202,6 +208,15 @@ export async function crearPrestamoEmpleado(
         operationId: `prestamo:${prestamoRef.id}`,
       },
     ]);
+
+    params.marca?.(tx, {
+      ok: true,
+      id: prestamoRef.id,
+      prestamoId: prestamoRef.id,
+      tipo: "prestamo_creado",
+      requiereAprobacionAdmin: false,
+      mensaje: "Préstamo creado correctamente.",
+    });
   });
 
   if (ledgerOperationIds.length > 0) {

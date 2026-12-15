@@ -13,6 +13,7 @@ import {
   PERIODOS_ADMIN_SUBCOLLECTION,
 } from "@/lib/empresas-db";
 import {
+  crearMarcaCommit,
   startIdempotentOperation,
   finishIdempotentOperation,
 } from "@/lib/financial-idempotency";
@@ -277,13 +278,13 @@ async function postHandler(
   }
 
   const finalize = async (status: number, payload: Record<string, unknown>) => {
-    await finishIdempotentOperation({
+    const final = await finishIdempotentOperation({
       db,
       empresaId,
       key: idempotencyKey,
       result: { ok: status < 400, status, payload },
     });
-    return NextResponse.json(payload, { status });
+    return NextResponse.json(final.payload, { status: final.status });
   };
 
   const hoy = fechaDiaColombiaHoy();
@@ -579,6 +580,12 @@ async function postHandler(
           { merge: true }
         );
       }
+
+      crearMarcaCommit({ db, empresaId, key: idempotencyKey })(tx, {
+        ok: true,
+        nuevoSaldoPendiente: saldoPendienteAnulado,
+        modo,
+      });
 
       return {
         rutaId,

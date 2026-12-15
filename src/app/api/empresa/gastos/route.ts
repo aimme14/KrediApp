@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Timestamp } from "firebase-admin/firestore";
+import {
+  Timestamp,
+  type CollectionReference,
+  type DocumentReference,
+} from "firebase-admin/firestore";
 import { getAdminFirestore, getAdminMessaging } from "@/lib/firebase-admin";
 import { notifyAdminGastoEmpleado } from "@/lib/fcm-notify-admin";
 import { getApiUser } from "@/lib/api-auth";
@@ -30,9 +34,16 @@ import {
   type WalletType,
 } from "@/lib/financial-ledger";
 import {
+  idDocumentoDesdeClave,
   runIdempotent,
   type IdempotentOutcome,
+  type MarcaCommit,
 } from "@/lib/financial-idempotency";
+import {
+  elegirFechaMovimiento,
+  leerCapturadoEn,
+  obtenerCerradoHasta,
+} from "@/lib/captura-offline";
 import type { TipoGasto } from "@/types/firestore";
 import { fechaGastoDesdeStringCliente } from "@/lib/colombia-day-bounds";
 import { isAdminPanelApiUser } from "@/lib/admin-panel-role";
@@ -189,6 +200,7 @@ export async function POST(request: NextRequest) {
     rutaId: rutaIdBody,
     idempotencyKey,
     creadoPorNombre: creadoPorNombreBody,
+    capturadoEn: capturadoEnRaw,
   } = body as {
     descripcion?: string;
     monto?: number;
@@ -199,6 +211,8 @@ export async function POST(request: NextRequest) {
     rutaId?: string;
     idempotencyKey?: string;
     creadoPorNombre?: string;
+    /** Hora real del registro cuando se hizo sin conexión. */
+    capturadoEn?: string;
   };
 
   if (!descripcion || typeof descripcion !== "string" || !descripcion.trim()) {
@@ -216,10 +230,28 @@ export async function POST(request: NextRequest) {
 
   const tipoValido: TipoGasto =
     tipo === "transporte" || tipo === "alimentacion" ? tipo : "otro";
-  const fechaDate = fecha ? fechaGastoDesdeStringCliente(fecha) : new Date();
-  const creadoEn = Timestamp.now();
-
   const db = getAdminFirestore();
+  const ahora = new Date();
+  const capturadoEn = leerCapturadoEn(capturadoEnRaw);
+  const movimiento = elegirFechaMovimiento({
+    capturadoEn,
+    ahora,
+    cerradoHasta:
+      capturadoEn && apiUser.role !== "jefe"
+        ? await obtenerCerradoHasta(db, {
+            empresaId: apiUser.empresaId,
+            adminId: apiUser.role === "empleado" ? apiUser.adminId ?? "" : apiUser.uid,
+            rutaId: apiUser.rutaId ?? "",
+            empleadoUid: apiUser.role === "empleado" ? apiUser.uid : null,
+          })
+        : null,
+  });
+  const fechaDate = movimiento.reubicada
+    ? ahora
+    : fecha
+      ? fechaGastoDesdeStringCliente(fecha)
+      : movimiento.fecha;
+  const creadoEn = Timestamp.fromDate(movimiento.fecha);
   const creadoPorNombre = creadoPorNombreBody?.trim() || apiUser.uid;
 
   const ctx: CrearGastoCtx = {
@@ -232,6 +264,15 @@ export async function POST(request: NextRequest) {
     tipo: tipoValido,
     evidencia: (evidencia ?? "").trim() || null,
     creadoPorNombre: creadoPorNombre.trim() || apiUser.uid,
+    gastoId: idDocumentoDesdeClave(idempotencyKey),
+    camposOffline: capturadoEn
+      ? {
+          origen: "offline",
+          capturadoEn,
+          sincronizadoEn: ahora,
+          fechaReubicada: movimiento.reubicada,
+        }
+      : {},
   };
 
   const outcome = await runIdempotent({
@@ -240,12 +281,12 @@ export async function POST(request: NextRequest) {
     key: idempotencyKey,
     endpoint: "gastos:create",
     uid: apiUser.uid,
-    handler: () => {
-      if (apiUser.role === "jefe") return crearGastoJefe(ctx);
+    handler: (marca) => {
+      if (apiUser.role === "jefe") return crearGastoJefe(ctx, marca);
       if (isAdminPanelApiUser(apiUser)) {
-        return crearGastoAdmin(ctx, alcanceBody, rutaIdBody);
+        return crearGastoAdmin(ctx, marca, alcanceBody, rutaIdBody);
       }
-      return crearGastoEmpleado(ctx);
+      return crearGastoEmpleado(ctx, marca);
     },
   });
 
@@ -264,7 +305,30 @@ type CrearGastoCtx = {
   tipo: TipoGasto;
   evidencia: string | null;
   creadoPorNombre: string;
+  /** Id generado en el dispositivo; si falta, lo asigna Firestore. */
+  gastoId: string | null;
+  camposOffline: Record<string, unknown>;
 };
+
+function nuevoGastoRef(col: CollectionReference, gastoId: string | null): DocumentReference {
+  return gastoId ? col.doc(gastoId) : col.doc();
+}
+
+/** El gasto ya se descontó: un fallo al refrescar el agregado no lo invalida. */
+async function refrescarCapitalRuta(
+  db: CrearGastoCtx["db"],
+  empresaId: string,
+  rutaRef: DocumentReference
+): Promise<void> {
+  try {
+    const after = await rutaRef.get();
+    if (after.exists) {
+      await upsertCapitalRutaSnapshot(db, empresaId, rutaRef.id, after.data()!);
+    }
+  } catch (e) {
+    console.warn("[gastos] capital de ruta sin actualizar:", e);
+  }
+}
 
 function mensajeError(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
@@ -285,10 +349,13 @@ async function drenarLedger(
 }
 
 /** ── Jefe: caja empresa + gastosEmpresa ── */
-async function crearGastoJefe(ctx: CrearGastoCtx): Promise<IdempotentOutcome> {
+async function crearGastoJefe(
+  ctx: CrearGastoCtx,
+  marca: MarcaCommit
+): Promise<IdempotentOutcome> {
   const { db, apiUser, monto } = ctx;
   const empresaRef = db.collection(EMPRESAS_COLLECTION).doc(apiUser.empresaId);
-  const ref = empresaRef.collection(GASTOS_EMPRESA_SUBCOLLECTION).doc();
+  const ref = nuevoGastoRef(empresaRef.collection(GASTOS_EMPRESA_SUBCOLLECTION), ctx.gastoId);
 
   const gastoDoc = {
     descripcion: ctx.descripcion,
@@ -301,6 +368,7 @@ async function crearGastoJefe(ctx: CrearGastoCtx): Promise<IdempotentOutcome> {
     rol: "jefe",
     jefeUid: apiUser.uid,
     evidencia: ctx.evidencia,
+    ...ctx.camposOffline,
   };
 
   // Solo alimenta los campos de display del historial de capital.
@@ -341,7 +409,8 @@ async function crearGastoJefe(ctx: CrearGastoCtx): Promise<IdempotentOutcome> {
         ]);
       }
 
-      tx.set(ref, gastoDoc);
+      tx.create(ref, gastoDoc);
+      marca(tx, { id: ref.id });
     });
   } catch (e) {
     return {
@@ -360,6 +429,7 @@ async function crearGastoJefe(ctx: CrearGastoCtx): Promise<IdempotentOutcome> {
 /** ── Admin: caja admin o caja ruta + gastosAdministrador ── */
 async function crearGastoAdmin(
   ctx: CrearGastoCtx,
+  marca: MarcaCommit,
   alcanceBody: AlcanceGastoAdmin | string | undefined,
   rutaIdBody: string | undefined
 ): Promise<IdempotentOutcome> {
@@ -378,7 +448,7 @@ async function crearGastoAdmin(
     }
   }
 
-  const ref = empresaRef.collection(GASTOS_ADMIN_SUBCOLLECTION).doc();
+  const ref = nuevoGastoRef(empresaRef.collection(GASTOS_ADMIN_SUBCOLLECTION), ctx.gastoId);
   const gastoDoc = {
     descripcion: ctx.descripcion,
     monto,
@@ -392,6 +462,7 @@ async function crearGastoAdmin(
     alcance,
     rutaId: rutaIdValue || null,
     evidencia: ctx.evidencia,
+    ...ctx.camposOffline,
   };
 
   const rutaRef = rutaIdValue
@@ -456,7 +527,8 @@ async function crearGastoAdmin(
         }
       }
 
-      tx.set(ref, gastoDoc);
+      tx.create(ref, gastoDoc);
+      marca(tx, { id: ref.id });
     });
   } catch (e) {
     const msg = mensajeError(
@@ -470,15 +542,7 @@ async function crearGastoAdmin(
   }
 
   if (rutaRef) {
-    const after = await rutaRef.get();
-    if (after.exists) {
-      await upsertCapitalRutaSnapshot(
-        db,
-        apiUser.empresaId,
-        rutaIdValue,
-        after.data()!
-      );
-    }
+    await refrescarCapitalRuta(db, apiUser.empresaId, rutaRef);
   }
 
   await drenarLedger(db, apiUser.empresaId, ledgerIds);
@@ -487,7 +551,10 @@ async function crearGastoAdmin(
 }
 
 /** ── Empleado: caja empleado + cuadre de ruta + gastosEmpleado ── */
-async function crearGastoEmpleado(ctx: CrearGastoCtx): Promise<IdempotentOutcome> {
+async function crearGastoEmpleado(
+  ctx: CrearGastoCtx,
+  marca: MarcaCommit
+): Promise<IdempotentOutcome> {
   const { db, apiUser, monto } = ctx;
   const empresaRef = db.collection(EMPRESAS_COLLECTION).doc(apiUser.empresaId);
 
@@ -496,7 +563,10 @@ async function crearGastoEmpleado(ctx: CrearGastoCtx): Promise<IdempotentOutcome
     return { status: 400, payload: { error: "No tienes ruta asignada" } };
   }
 
-  const ref = empresaRef.collection(GASTOS_EMPLEADO_SUBCOLLECTION).doc();
+  const ref = nuevoGastoRef(
+    empresaRef.collection(GASTOS_EMPLEADO_SUBCOLLECTION),
+    ctx.gastoId
+  );
   const gastoDoc = {
     descripcion: ctx.descripcion,
     monto,
@@ -510,6 +580,7 @@ async function crearGastoEmpleado(ctx: CrearGastoCtx): Promise<IdempotentOutcome
     empleadoId: apiUser.uid,
     rutaId: rutaIdEmp,
     evidencia: ctx.evidencia,
+    ...ctx.camposOffline,
   };
 
   const usuarioRef = usuarioEmpresaRef(db, apiUser.empresaId, apiUser.uid);
@@ -545,7 +616,8 @@ async function crearGastoEmpleado(ctx: CrearGastoCtx): Promise<IdempotentOutcome
         ]);
       }
 
-      tx.set(ref, gastoDoc);
+      tx.create(ref, gastoDoc);
+      marca(tx, { id: ref.id });
     });
   } catch (e) {
     return {
@@ -559,15 +631,7 @@ async function crearGastoEmpleado(ctx: CrearGastoCtx): Promise<IdempotentOutcome
     };
   }
 
-  const rutaAfter = await rutaRef.get();
-  if (rutaAfter.exists) {
-    await upsertCapitalRutaSnapshot(
-      db,
-      apiUser.empresaId,
-      rutaIdEmp,
-      rutaAfter.data()!
-    );
-  }
+  await refrescarCapitalRuta(db, apiUser.empresaId, rutaRef);
 
   await drenarLedger(db, apiUser.empresaId, ledgerIds);
 

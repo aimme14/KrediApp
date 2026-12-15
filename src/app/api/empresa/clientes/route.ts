@@ -9,6 +9,8 @@ import {
   USUARIOS_SUBCOLLECTION,
   USERS_COLLECTION,
 } from "@/lib/empresas-db";
+import { idDocumentoDesdeClave } from "@/lib/financial-idempotency";
+import { runIdempotentRoute } from "@/lib/idempotent-route";
 
 const COUNTERS_COLLECTION = "counters";
 
@@ -278,13 +280,14 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { nombre, ubicacion, direccion, telefono, cedula, rutaId } = body as {
+  const { nombre, ubicacion, direccion, telefono, cedula, rutaId, idempotencyKey } = body as {
     nombre?: string;
     ubicacion?: string;
     direccion?: string;
     telefono?: string;
     cedula?: string;
     rutaId?: string;
+    idempotencyKey?: string;
   };
 
   if (!nombre || typeof nombre !== "string" || !nombre.trim()) {
@@ -293,11 +296,12 @@ export async function POST(request: NextRequest) {
 
   const db = getAdminFirestore();
   const now = new Date();
-  const ref = db
+  const clientesCol = db
     .collection(EMPRESAS_COLLECTION)
     .doc(apiUser.empresaId)
-    .collection(CLIENTES_SUBCOLLECTION)
-    .doc();
+    .collection(CLIENTES_SUBCOLLECTION);
+  const idPropuesto = idDocumentoDesdeClave(idempotencyKey);
+  const ref = idPropuesto ? clientesCol.doc(idPropuesto) : clientesCol.doc();
 
   const rutaFinal = apiUser.role === "empleado" && apiUser.rutaId
     ? apiUser.rutaId
@@ -329,14 +333,6 @@ export async function POST(request: NextRequest) {
   }
 
   const counterRef = db.collection(COUNTERS_COLLECTION).doc(`clientes_${rutaFinal}`);
-  const clienteNum = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(counterRef);
-    const lastNum = snap.exists ? (snap.data()?.lastNum ?? 0) : 0;
-    const next = lastNum + 1;
-    tx.set(counterRef, { lastNum: next }, { merge: true });
-    return next;
-  });
-  const codigo = `CL-${adminNumStr}-${rutaNumStr}-${String(clienteNum).padStart(3, "0")}`;
 
   const userSnapEmp = await db.collection(USERS_COLLECTION).doc(apiUser.uid).get();
   const creadoPorNombre =
@@ -344,52 +340,63 @@ export async function POST(request: NextRequest) {
     (userSnapEmp.data()?.email as string)?.trim() ||
     apiUser.uid;
 
-  await ref.set({
-    nombre: nombre.trim(),
-    ubicacion: (ubicacion ?? "").trim() || "",
-    direccion: (direccion ?? "").trim() || "",
-    telefono: (telefono ?? "").trim() || "",
-    cedula: (cedula ?? "").trim() || "",
-    rutaId: rutaFinal,
-    adminId: adminIdFinal,
-    prestamo_activo: false,
-    moroso: false,
-    fechaCreacion: now,
-    codigo,
-    creadoPorUid: apiUser.uid,
-    creadoPorRol: apiUser.role,
-    creadoPorNombre: creadoPorNombre,
-  });
-
   const usuarioRef = db
     .collection(EMPRESAS_COLLECTION)
     .doc(apiUser.empresaId)
     .collection(USUARIOS_SUBCOLLECTION)
     .doc(adminIdFinal);
 
-  await usuarioRef.set(
-    { totalClientes: FieldValue.increment(1) },
-    { merge: true }
-  );
-
-  const adminUidCliente = adminIdFinal.trim();
-  if (apiUser.role === "empleado" && adminUidCliente) {
-    void (async () => {
-      try {
-        const { getAdminMessaging } = await import("@/lib/firebase-admin");
-        const { notifyAdminClienteEmpleado } = await import("@/lib/fcm-notify-admin");
-        await notifyAdminClienteEmpleado(getAdminMessaging(), {
-          adminUid: adminUidCliente,
-          empresaId: apiUser.empresaId,
-          empleadoNombre: creadoPorNombre ?? apiUser.uid,
-          clienteNombre: nombre.trim(),
-          clienteId: ref.id,
+  return runIdempotentRoute({
+    db,
+    empresaId: apiUser.empresaId,
+    key: idempotencyKey,
+    endpoint: "clientes:create",
+    uid: apiUser.uid,
+    handler: async (marca) => {
+      await db.runTransaction(async (tx) => {
+        const counterSnap = await tx.get(counterRef);
+        const clienteNum = (counterSnap.data()?.lastNum ?? 0) + 1;
+        tx.set(counterRef, { lastNum: clienteNum }, { merge: true });
+        tx.create(ref, {
+          nombre: nombre.trim(),
+          ubicacion: (ubicacion ?? "").trim() || "",
+          direccion: (direccion ?? "").trim() || "",
+          telefono: (telefono ?? "").trim() || "",
+          cedula: (cedula ?? "").trim() || "",
+          rutaId: rutaFinal,
+          adminId: adminIdFinal,
+          prestamo_activo: false,
+          moroso: false,
+          fechaCreacion: now,
+          codigo: `CL-${adminNumStr}-${rutaNumStr}-${String(clienteNum).padStart(3, "0")}`,
+          creadoPorUid: apiUser.uid,
+          creadoPorRol: apiUser.role,
+          creadoPorNombre,
         });
-      } catch (e) {
-        console.warn("[fcm] notify admin cliente:", e);
-      }
-    })();
-  }
+        tx.set(usuarioRef, { totalClientes: FieldValue.increment(1) }, { merge: true });
+        marca(tx, { id: ref.id });
+      });
 
-  return NextResponse.json({ id: ref.id });
+      const adminUidCliente = adminIdFinal.trim();
+      if (apiUser.role === "empleado" && adminUidCliente) {
+        void (async () => {
+          try {
+            const { getAdminMessaging } = await import("@/lib/firebase-admin");
+            const { notifyAdminClienteEmpleado } = await import("@/lib/fcm-notify-admin");
+            await notifyAdminClienteEmpleado(getAdminMessaging(), {
+              adminUid: adminUidCliente,
+              empresaId: apiUser.empresaId,
+              empleadoNombre: creadoPorNombre ?? apiUser.uid,
+              clienteNombre: nombre.trim(),
+              clienteId: ref.id,
+            });
+          } catch (e) {
+            console.warn("[fcm] notify admin cliente:", e);
+          }
+        })();
+      }
+
+      return NextResponse.json({ id: ref.id });
+    },
+  });
 }

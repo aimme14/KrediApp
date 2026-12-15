@@ -11,7 +11,11 @@ import {
   RUTAS_SUBCOLLECTION,
 } from "@/lib/empresas-db";
 import { drainLedgerOutbox, enqueueLedgerOutboxInTx } from "@/lib/financial-ledger";
-import { runIdempotent, type IdempotentOutcome } from "@/lib/financial-idempotency";
+import {
+  runIdempotent,
+  type IdempotentOutcome,
+  type MarcaCommit,
+} from "@/lib/financial-idempotency";
 import type { ModalidadPago } from "@/types/firestore";
 import { isAdminPanelApiUser } from "@/lib/admin-panel-role";
 import { validateFechaFinalRequired, sugerirFechaFinalYmd, resolveDiasCobroModoForCreate, parseDiasCobroModo } from "@/lib/prestamo-fecha-final";
@@ -45,7 +49,7 @@ export async function POST(
     key: `solicitud-prestamo-aprobar:${solicitudId}`,
     endpoint: "solicitudes-prestamo:aprobar",
     uid: apiUser.uid,
-    handler: () => aprobar(db, apiUser, solicitudId),
+    handler: (marca) => aprobar(db, apiUser, solicitudId, marca),
   });
 
   return NextResponse.json(outcome.payload, { status: outcome.status });
@@ -56,7 +60,8 @@ type ApiUser = NonNullable<Awaited<ReturnType<typeof getApiUser>>>;
 async function aprobar(
   db: ReturnType<typeof getAdminFirestore>,
   apiUser: ApiUser,
-  solicitudId: string
+  solicitudId: string,
+  marca: MarcaCommit
 ): Promise<IdempotentOutcome> {
   const solRef = db
     .collection(EMPRESAS_COLLECTION)
@@ -274,6 +279,8 @@ async function aprobar(
           operationId: `prestamo:${prestamoRef.id}`,
         },
       ]);
+
+      marca(tx, { ok: true, prestamoId: prestamoRef.id });
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "";

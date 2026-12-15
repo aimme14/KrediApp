@@ -18,8 +18,10 @@ import {
 } from "@/lib/crear-prestamo-empleado";
 import { drainLedgerOutbox, enqueueLedgerOutboxInTx } from "@/lib/financial-ledger";
 import {
-  startIdempotentOperation,
+  crearMarcaCommit,
   finishIdempotentOperation,
+  idDocumentoDesdeClave,
+  startIdempotentOperation,
 } from "@/lib/financial-idempotency";
 import type { ModalidadPago } from "@/types/firestore";
 import { evaluarAprobacionPrestamoEmpleado } from "@/lib/prestamo-aprobacion-empleado";
@@ -133,14 +135,16 @@ async function postHandler(request: NextRequest) {
     return NextResponse.json(idem.payload, { status: idem.status });
   }
   const finalize = async (status: number, payload: Record<string, unknown>) => {
-    await finishIdempotentOperation({
+    const final = await finishIdempotentOperation({
       db,
       empresaId: apiUser.empresaId,
       key: idempotencyKey,
       result: { ok: status < 400, status, payload },
     });
-    return NextResponse.json(payload, { status });
+    return NextResponse.json(final.payload, { status: final.status });
   };
+  const marca = crearMarcaCommit({ db, empresaId: apiUser.empresaId, key: idempotencyKey });
+  const prestamoIdPropuesto = idDocumentoDesdeClave(idempotencyKey);
   const clienteRef = db
     .collection(EMPRESAS_COLLECTION)
     .doc(apiUser.empresaId)
@@ -246,6 +250,8 @@ async function postHandler(request: NextRequest) {
         aprobacionTipo: "automatica",
         aprobadoPorAdmin: null,
         montoUltimoPrestamoReferencia: evaluacion.montoUltimoPrestamo,
+        prestamoId: prestamoIdPropuesto,
+        marca,
       });
 
       void (async () => {
@@ -300,11 +306,13 @@ async function postHandler(request: NextRequest) {
   const inicio = new Date(fechaInicioYmd);
   inicio.setHours(0, 0, 0, 0);
 
-  const ref = db
+  const prestamosCol = db
     .collection(EMPRESAS_COLLECTION)
     .doc(apiUser.empresaId)
-    .collection(PRESTAMOS_SUBCOLLECTION)
-    .doc();
+    .collection(PRESTAMOS_SUBCOLLECTION);
+  const ref = prestamoIdPropuesto
+    ? prestamosCol.doc(prestamoIdPropuesto)
+    : prestamosCol.doc();
 
   const adminIdPrestamo = apiUser.uid;
   const empleadoIdPrestamo = (empleadoId ?? apiUser.uid).toString().trim();
@@ -382,7 +390,8 @@ async function postHandler(request: NextRequest) {
       }
 
       // ── Escrituras ──
-      tx.set(ref, {
+      // `create` y no `set`: el id puede venir del dispositivo y nunca debe pisar otro.
+      tx.create(ref, {
         clienteId: clienteId.trim(),
         clienteNombre,
         rutaId: rutaIdPrestamo,
@@ -415,6 +424,7 @@ async function postHandler(request: NextRequest) {
       );
 
       tx.update(clienteRef, { prestamo_activo: true });
+      marca(tx, { id: ref.id });
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "";

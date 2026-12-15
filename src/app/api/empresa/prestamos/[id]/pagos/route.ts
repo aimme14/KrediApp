@@ -30,9 +30,17 @@ import {
   markPagoLedgerStatus,
 } from "@/lib/financial-ledger";
 import {
-  startIdempotentOperation,
+  crearMarcaCommit,
   finishIdempotentOperation,
+  idDocumentoDesdeClave,
+  startIdempotentOperation,
 } from "@/lib/financial-idempotency";
+import {
+  elegirFechaMovimiento,
+  leerCapturadoEn,
+  notaFechaReubicada,
+  obtenerCerradoHasta,
+} from "@/lib/captura-offline";
 import {
   estadoTrasNoPago,
   normalizeEstadoPrestamo,
@@ -45,10 +53,13 @@ import { withRateLimit } from "@/lib/with-rate-limit";
 import { pagosLimiterUser } from "@/lib/rate-limit";
 import {
   anularPasaMasTardeHoyEnTx,
-  boundsHoyColombiaTimestamps,
+  boundsDiaColombiaTimestamps,
 } from "@/lib/pasa-mas-tarde-server";
 import { TIPO_PAGO_PASA_MAS_TARDE } from "@/lib/pasa-mas-tarde-constants";
-import { fechaDiaColombiaHoy } from "@/lib/colombia-day-bounds";
+import {
+  fechaDiaCalendarioDesdeISO,
+  fechaDiaColombiaHoy,
+} from "@/lib/colombia-day-bounds";
 import {
   aplicarDeltaJornadaEnTx,
   asegurarJornadaDiaRuta,
@@ -64,6 +75,39 @@ const MOTIVOS_PERDIDA = [
   "otro",
 ] as const;
 const MAX_PAGOS_LIST = 50;
+
+/** El préstamo cambió mientras el dispositivo estaba sin conexión: lo resuelve una persona. */
+const PREFIJO_CONFLICTO = "CONFLICTO_OFFLINE:";
+
+function conflictoOffline(mensaje: string): Error {
+  return new Error(PREFIJO_CONFLICTO + mensaje);
+}
+
+/** Texto del conflicto, o `null` si el error es de otro tipo. */
+function textoConflicto(msg: string): string | null {
+  return msg.startsWith(PREFIJO_CONFLICTO) ? msg.slice(PREFIJO_CONFLICTO.length) : null;
+}
+
+/** Deja al día el capital agregado de la ruta. El dinero ya se movió: un fallo aquí no lo invalida. */
+async function actualizarCapitalRuta(
+  db: Firestore,
+  empresaId: string,
+  rutaId: string
+): Promise<void> {
+  try {
+    const rutaAfter = await db
+      .collection(EMPRESAS_COLLECTION)
+      .doc(empresaId)
+      .collection(RUTAS_SUBCOLLECTION)
+      .doc(rutaId)
+      .get();
+    if (rutaAfter.exists) {
+      await upsertCapitalRutaSnapshot(db, empresaId, rutaId, rutaAfter.data()!);
+    }
+  } catch (e) {
+    console.warn("[pagos] capital de ruta sin actualizar:", e);
+  }
+}
 
 /** Campos de auditoría y collectionGroup en todos los pagos, sin importar el rol. */
 function buildCamposAuditoria(params: {
@@ -254,6 +298,7 @@ async function postHandler(
     registradoPorUid,
     registradoPorNombre,
     idempotencyKey,
+    capturadoEn: capturadoEnRaw,
   } = body as {
     tipo?: "pago" | "no_pago" | "perdida" | "pasa_mas_tarde";
     monto?: number;
@@ -265,6 +310,8 @@ async function postHandler(
     registradoPorUid?: string;
     registradoPorNombre?: string;
     idempotencyKey?: string;
+    /** Hora real del registro cuando se hizo sin conexión. */
+    capturadoEn?: string;
   };
   const uidRegistro = (registradoPorUid ?? apiUser.uid).trim() ? (registradoPorUid ?? apiUser.uid).trim() : apiUser.uid;
   const nombreRegistro = (registradoPorNombre ?? "").trim() || null;
@@ -302,14 +349,23 @@ async function postHandler(
   }
 
   const finalize = async (status: number, payload: Record<string, unknown>) => {
-    await finishIdempotentOperation({
+    const final = await finishIdempotentOperation({
       db,
       empresaId: apiUser.empresaId,
       key: idempotencyKey,
       result: { ok: status < 400, status, payload },
     });
-    return NextResponse.json(payload, { status });
+    return NextResponse.json(final.payload, { status: final.status });
   };
+  const marca = crearMarcaCommit({
+    db,
+    empresaId: apiUser.empresaId,
+    key: idempotencyKey,
+  });
+  const pagosCol = prestamoRef.collection(PAGOS_SUBCOLLECTION);
+  const pagoIdPropuesto = idDocumentoDesdeClave(idempotencyKey);
+  const nuevoPagoRef = () =>
+    pagoIdPropuesto ? pagosCol.doc(pagoIdPropuesto) : pagosCol.doc();
 
   const adminIdPrestamo =
     typeof data.adminId === "string" && data.adminId.trim()
@@ -323,6 +379,33 @@ async function postHandler(
       : "";
   const rutaIdPrestamoData =
     typeof data.rutaId === "string" ? data.rutaId.trim() : "";
+
+  const capturadoEn = leerCapturadoEn(capturadoEnRaw);
+  const { fecha: fechaMovimiento, reubicada: fechaReubicada } = elegirFechaMovimiento({
+    capturadoEn,
+    ahora: now,
+    cerradoHasta: capturadoEn
+      ? await obtenerCerradoHasta(db, {
+          empresaId: apiUser.empresaId,
+          adminId: adminIdPrestamo,
+          rutaId: rutaIdPrestamoData,
+          empleadoUid: apiUser.role === "empleado" ? apiUser.uid : null,
+        })
+      : null,
+  });
+  const diaMovimiento =
+    (capturadoEn ? fechaDiaCalendarioDesdeISO(fechaMovimiento.toISOString()) : null) ??
+    fechaDiaColombiaHoy();
+  const notaFinal =
+    [
+      (nota ?? "").trim(),
+      capturadoEn && fechaReubicada ? notaFechaReubicada(capturadoEn) : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || null;
+  const camposOffline = capturadoEn
+    ? { origen: "offline" as const, capturadoEn, sincronizadoEn: now, fechaReubicada }
+    : {};
 
   if (!clienteNombrePrestamo && clienteIdPrestamo) {
     clienteNombrePrestamo = await resolveClienteNombre(
@@ -341,7 +424,7 @@ async function postHandler(
           throw new Error("PRESTAMO_NOT_FOUND");
         }
 
-        const { start, end } = boundsHoyColombiaTimestamps();
+        const { start, end } = boundsDiaColombiaTimestamps(diaMovimiento);
         const hoySnap = await tx.get(
           prestamoRef
             .collection(PAGOS_SUBCOLLECTION)
@@ -351,6 +434,7 @@ async function postHandler(
         for (const doc of hoySnap.docs) {
           const pd = doc.data();
           if (pd.tipo === TIPO_PAGO_PASA_MAS_TARDE && pd.estado !== "anulado") {
+            marca(tx, { ok: true, tipo: TIPO_PAGO_PASA_MAS_TARDE, pagoId: doc.id });
             return doc.id;
           }
         }
@@ -366,13 +450,14 @@ async function postHandler(
           rutaNombre = rutaNombreDesdeSnap(rSnap);
         }
 
-        const pagoRef = prestamoRef.collection(PAGOS_SUBCOLLECTION).doc();
-        tx.set(pagoRef, {
+        const pagoRef = nuevoPagoRef();
+        tx.create(pagoRef, {
           monto: 0,
-          fecha: now,
+          fecha: fechaMovimiento,
+          ...camposOffline,
           empleadoId: apiUser.uid,
           tipo: TIPO_PAGO_PASA_MAS_TARDE,
-          nota: (nota ?? "").trim() || null,
+          nota: notaFinal,
           registradoPorUid: uidRegistro,
           registradoPorNombre: nombreRegistro,
           ...buildCamposAuditoria({
@@ -386,6 +471,7 @@ async function postHandler(
             cobradoPorRol: apiUser.role,
           }),
         });
+        marca(tx, { ok: true, tipo: TIPO_PAGO_PASA_MAS_TARDE, pagoId: pagoRef.id });
         return pagoRef.id;
       });
     } catch (e) {
@@ -420,6 +506,9 @@ async function postHandler(
           throw new Error("PRESTAMO_NOT_FOUND");
         }
         const pr = prSnap.data()!;
+        if (capturadoEn && !((pr.saldoPendiente as number) > 0)) {
+          throw conflictoOffline("El préstamo ya está cerrado o pagado.");
+        }
 
         let rutaNombreNoPago = "";
         if (rutaIdPrestamoData) {
@@ -432,14 +521,15 @@ async function postHandler(
           rutaNombreNoPago = rutaNombreDesdeSnap(rSnap);
         }
 
-        const pagoRef = prestamoRef.collection(PAGOS_SUBCOLLECTION).doc();
-        tx.set(pagoRef, {
+        const pagoRef = nuevoPagoRef();
+        tx.create(pagoRef, {
           monto: 0,
-          fecha: now,
+          fecha: fechaMovimiento,
+          ...camposOffline,
           empleadoId: apiUser.uid,
           tipo: "no_pago",
           motivoNoPago: motivo,
-          nota: (nota ?? "").trim() || null,
+          nota: notaFinal,
           registradoPorUid: uidRegistro,
           registradoPorNombre: nombreRegistro,
           ...buildCamposAuditoria({
@@ -464,6 +554,7 @@ async function postHandler(
           estado: estadoPrestamo,
           updatedAt: now,
         });
+        marca(tx, { ok: true, tipo: "no_pago" });
         return pagoRef.id;
       });
     } catch (e) {
@@ -471,6 +562,8 @@ async function postHandler(
       if (msg === "PRESTAMO_NOT_FOUND") {
         return finalize(404, { error: "Préstamo no encontrado" });
       }
+      const conflicto = textoConflicto(msg);
+      if (conflicto) return finalize(409, { error: conflicto });
       return finalize(400, { error: msg || "No se pudo registrar el no pago" });
     }
 
@@ -516,6 +609,12 @@ async function postHandler(
         const saldoPendiente = round2((d.saldoPendiente as number) ?? 0);
         if (saldoPendiente <= 0) {
           throw new Error("SIN_SALDO_APLICABLE");
+        }
+        // La pérdida castiga todo el saldo: si cambió desde la captura, no es la que se decidió.
+        if (capturadoEn && Math.abs(rawMonto - saldoPendiente) > 0.01) {
+          throw conflictoOffline(
+            "El saldo del préstamo cambió desde que registraste la pérdida."
+          );
         }
         const totalAPagar = (d.totalAPagar as number) ?? 0;
         const montoPrestamo = (d.monto as number) ?? 0;
@@ -563,14 +662,15 @@ async function postHandler(
 
         const rutaNombrePerdida = rutaNombreDesdeSnap(rutaSnap);
 
-        const pagoRef = prestamoRef.collection(PAGOS_SUBCOLLECTION).doc();
-        tx.set(pagoRef, {
+        const pagoRef = nuevoPagoRef();
+        tx.create(pagoRef, {
           monto: montoAplicar,
-          fecha: nowTx,
+          fecha: capturadoEn ? fechaMovimiento : nowTx,
+          ...camposOffline,
           empleadoId: apiUser.uid,
           tipo: "perdida",
           motivoPerdida: motivoP,
-          nota: (nota ?? "").trim() || null,
+          nota: notaFinal,
           registradoPorUid: uidRegistro,
           registradoPorNombre: nombreRegistro,
           parteCapitalPerdida,
@@ -653,6 +753,14 @@ async function postHandler(
           );
         }
 
+        marca(tx, {
+          ok: true,
+          tipo: "perdida",
+          saldoPendiente: nuevoSaldo,
+          adelantoCuota: adelantoParaGuardar,
+          estado: resolucionPerdida.estado,
+        });
+
         return {
           saldoPendiente: nuevoSaldo,
           adelantoCuota: adelantoParaGuardar,
@@ -664,20 +772,7 @@ async function postHandler(
       });
 
       if (result.rutaId) {
-        const rutaRef = db
-          .collection(EMPRESAS_COLLECTION)
-          .doc(apiUser.empresaId)
-          .collection(RUTAS_SUBCOLLECTION)
-          .doc(result.rutaId);
-        const rutaAfter = await rutaRef.get();
-        if (rutaAfter.exists) {
-          await upsertCapitalRutaSnapshot(
-            db,
-            apiUser.empresaId,
-            result.rutaId,
-            rutaAfter.data()!
-          );
-        }
+        await actualizarCapitalRuta(db, apiUser.empresaId, result.rutaId);
       }
 
       scheduleFcmCuotaToAdminIfEmpleado({
@@ -709,6 +804,8 @@ async function postHandler(
       if (msg === "RUTA_NOT_FOUND") {
         return finalize(400, { error: "Ruta del préstamo no encontrada" });
       }
+      const conflicto = textoConflicto(msg);
+      if (conflicto) return finalize(409, { error: conflicto });
       return finalize(400, { error: msg || "No se pudo registrar la pérdida" });
     }
   }
@@ -729,7 +826,7 @@ async function postHandler(
 
   const prestamoPreRead = await prestamoRef.get();
   if (!prestamoPreRead.exists) {
-    return NextResponse.json({ error: "Préstamo no encontrado" }, { status: 404 });
+    return finalize(404, { error: "Préstamo no encontrado" });
   }
   const rutaIdPre =
     typeof prestamoPreRead.data()?.rutaId === "string"
@@ -753,6 +850,15 @@ async function postHandler(
       const d = prestamoSnap.data()!;
 
       const saldoPendiente = (d.saldoPendiente as number) ?? 0;
+      // En línea el cobrador ve el saldo real; sin conexión pudo cobrar de más.
+      // Recortar en silencio escondería dinero ya recibido.
+      if (capturadoEn && monto > saldoPendiente + 0.01) {
+        throw conflictoOffline(
+          saldoPendiente <= 0
+            ? "El préstamo ya estaba pagado cuando se envió este cobro."
+            : `El préstamo debe ${saldoPendiente.toLocaleString("es-CO")}, menos de lo cobrado.`
+        );
+      }
       const montoAplicar = Math.min(monto, saldoPendiente);
       if (montoAplicar <= 0) {
         throw new Error("SIN_SALDO_APLICABLE");
@@ -825,7 +931,7 @@ async function postHandler(
       }
 
       const jornadaRef = rutaIdPrestamo
-        ? jornadaDiaDocRef(db, apiUser.empresaId, fechaDiaColombiaHoy(), rutaIdPrestamo)
+        ? jornadaDiaDocRef(db, apiUser.empresaId, diaMovimiento, rutaIdPrestamo)
         : null;
       const jornadaSnap = jornadaRef ? await tx.get(jornadaRef) : null;
 
@@ -865,10 +971,16 @@ async function postHandler(
         }
       }
 
-      const pagoRef = prestamoRef.collection(PAGOS_SUBCOLLECTION).doc();
+      const ultimoPagoPrevio =
+        typeof d.ultimoPagoFecha?.toDate === "function"
+          ? (d.ultimoPagoFecha.toDate() as Date)
+          : null;
+      const pagoRef = nuevoPagoRef();
       const pagoData: Record<string, unknown> = {
         monto: montoAplicar,
-        fecha: nowTx,
+        fecha: capturadoEn ? fechaMovimiento : nowTx,
+        ...(notaFinal ? { nota: notaFinal } : {}),
+        ...camposOffline,
         empleadoId: apiUser.uid,
         tipo: "pago",
         metodoPago: metodo,
@@ -904,16 +1016,20 @@ async function postHandler(
       };
       if (keyTrimmed) pagoData.idempotencyKey = keyTrimmed;
 
-      await anularPasaMasTardeHoyEnTx(tx, prestamoRef, nowTx);
+      await anularPasaMasTardeHoyEnTx(tx, prestamoRef, nowTx, diaMovimiento);
 
-      tx.set(pagoRef, pagoData);
+      tx.create(pagoRef, pagoData);
 
       tx.update(prestamoRef, {
         saldoPendiente: nuevoSaldo,
         estado: resolucionPago.estado,
         updatedAt: nowTx,
         adelantoCuota: adelantoParaGuardar,
-        ultimoPagoFecha: FieldValue.serverTimestamp(),
+        ultimoPagoFecha: !capturadoEn
+          ? FieldValue.serverTimestamp()
+          : ultimoPagoPrevio && ultimoPagoPrevio > fechaMovimiento
+            ? ultimoPagoPrevio
+            : fechaMovimiento,
         ultimoPagoId: pagoRef.id,
         intentosFallidos: 0,
         ...(resolucionPago.cierraPrestamo
@@ -1020,6 +1136,15 @@ async function postHandler(
         );
       }
 
+      marca(tx, {
+        ok: true,
+        saldoPendiente: nuevoSaldo,
+        adelantoCuota: adelantoParaGuardar,
+        pagoId: pagoRef.id,
+        estado: resolucionPago.estado,
+        montoAplicado: montoAplicar,
+      });
+
       return {
         pagoId: pagoRef.id,
         saldoPendiente: nuevoSaldo,
@@ -1037,20 +1162,7 @@ async function postHandler(
     });
 
     if (result.rutaId) {
-      const rutaRef = db
-        .collection(EMPRESAS_COLLECTION)
-        .doc(apiUser.empresaId)
-        .collection(RUTAS_SUBCOLLECTION)
-        .doc(result.rutaId);
-      const rutaAfter = await rutaRef.get();
-      if (rutaAfter.exists) {
-        await upsertCapitalRutaSnapshot(
-          db,
-          apiUser.empresaId,
-          result.rutaId,
-          rutaAfter.data()!
-        );
-      }
+      await actualizarCapitalRuta(db, apiUser.empresaId, result.rutaId);
     }
 
     if (result.ledgerOperationIds.length > 0) {
@@ -1112,6 +1224,8 @@ async function postHandler(
     if (msg.includes("Capital de ruta descuadrado")) {
       return finalize(400, { error: msg });
     }
+    const conflicto = textoConflicto(msg);
+    if (conflicto) return finalize(409, { error: conflicto });
     return finalize(400, { error: msg || "No se pudo registrar el pago" });
   }
 }

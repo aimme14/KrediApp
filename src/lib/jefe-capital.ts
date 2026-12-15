@@ -4,6 +4,7 @@
  * Persistencia: empresas/{jefeUid}/capital/cajaEmpresa (sin documento "actual").
  */
 
+import type { MarcaCommit } from "@/lib/financial-idempotency";
 import type {
   DocumentSnapshot,
   Firestore,
@@ -347,7 +348,8 @@ export async function setCapitalInicial(
 export async function ajustarCapital(
   db: Firestore,
   jefeUid: string,
-  delta: number
+  delta: number,
+  marca?: MarcaCommit
 ): Promise<CapitalEmpresaDoc> {
   if (delta === 0) return getCapitalEmpresa(db, jefeUid);
 
@@ -372,6 +374,7 @@ export async function ajustarCapital(
       incluirJefeUid: true,
       extraFlujo: { deltaCaja: delta },
     });
+    marca?.(tx);
   });
 
   await persistAggregatedCapitalDocs(db, jefeUid);
@@ -437,7 +440,8 @@ export async function transferirBaseEmpresaAAdmin(
   db: Firestore,
   jefeUid: string,
   adminUid: string,
-  monto: number
+  monto: number,
+  marca?: MarcaCommit
 ): Promise<CapitalEmpresaDoc> {
   if (!adminUid || typeof adminUid !== "string" || !adminUid.trim()) {
     throw new Error("Debes indicar un administrador");
@@ -498,6 +502,7 @@ export async function transferirBaseEmpresaAAdmin(
     });
 
     applySumarCajaAdminEnTx(tx, { adminRef, adminSnap, monto, now });
+    marca?.(tx);
   });
 
   await persistAggregatedCapitalDocs(db, jefeUid);

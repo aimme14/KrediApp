@@ -41,14 +41,15 @@ async function postHandler(request: NextRequest) {
     key: idempotencyKey,
     endpoint: "empresa:invertir-caja-admin",
     uid: apiUser.uid,
-    handler: async () => {
+    handler: async (marca) => {
       try {
         const result = await invertirRutaEnCajaAdmin(
           db,
           apiUser.empresaId,
           apiUser.uid,
           rutaIdLimpio,
-          monto
+          monto,
+          marca
         );
         return { status: 200, payload: { ...result } };
       } catch (e) {

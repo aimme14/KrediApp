@@ -2,6 +2,7 @@
  * Flujo: trabajador crea solicitud → administrador aprueba (ejecuta traspaso) o rechaza.
  */
 
+import type { MarcaCommit } from "@/lib/financial-idempotency";
 import type { DocumentReference, Firestore } from "firebase-admin/firestore";
 import { Timestamp } from "firebase-admin/firestore";
 import { fechaDiaColombiaHoy } from "@/lib/colombia-day-bounds";
@@ -162,7 +163,8 @@ export async function crearSolicitudEntregaReporte(
   db: Firestore,
   empresaId: string,
   empleadoUid: string,
-  comentarioTrabajador: string | null
+  comentarioTrabajador: string | null,
+  opciones: { solicitudId?: string | null; marca?: MarcaCommit } = {}
 ): Promise<CrearSolicitudEntregaResult> {
   const existing = await solicitudPendienteDeEmpleado(db, empresaId, empleadoUid);
   if (existing) {
@@ -180,17 +182,26 @@ export async function crearSolicitudEntregaReporte(
     .collection(SOLICITUDES_ENTREGA_REPORTE_SUBCOLLECTION);
 
   const now = Timestamp.now();
-  const ref = col.doc();
-  await ref.set({
-    empleadoUid,
-    empleadoNombre: preview.empleadoNombre,
-    rutaId: preview.rutaId,
-    rutaNombre: preview.rutaNombre,
-    adminId: preview.adminId,
-    estado: "pendiente" as EstadoSolicitudEntrega,
-    comentarioTrabajador,
-    montoAlSolicitar: preview.monto,
-    creadaEn: now,
+  const ref = opciones.solicitudId ? col.doc(opciones.solicitudId) : col.doc();
+  await db.runTransaction(async (tx) => {
+    tx.create(ref, {
+      empleadoUid,
+      empleadoNombre: preview.empleadoNombre,
+      rutaId: preview.rutaId,
+      rutaNombre: preview.rutaNombre,
+      adminId: preview.adminId,
+      estado: "pendiente" as EstadoSolicitudEntrega,
+      comentarioTrabajador,
+      montoAlSolicitar: preview.monto,
+      creadaEn: now,
+    });
+    opciones.marca?.(tx, {
+      ok: true,
+      solicitudId: ref.id,
+      montoAlSolicitar: preview.monto,
+      rutaId: preview.rutaId,
+      mensaje: "",
+    });
   });
 
   return {

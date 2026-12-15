@@ -138,10 +138,14 @@ export function enqueueLedgerOutboxInTx(
   for (const raw of movements) {
     const spec = sanitizeSpec(raw);
     if (!spec) continue;
+    // Un cobro con capital e interés genera dos créditos y solo el último lleva
+    // saldo. Firestore rechaza `undefined`, y con él toda la transacción.
+    const { balanceAfter, ...campos } = spec;
     tx.set(
       outboxRef(db, empresaId, spec.operationId),
       {
-        ...spec,
+        ...campos,
+        ...(balanceAfter === undefined ? {} : { balanceAfter }),
         empresaId,
         status: "pending",
         enqueuedAt: now,

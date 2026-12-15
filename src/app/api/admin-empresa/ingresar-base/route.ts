@@ -42,13 +42,14 @@ async function postHandler(request: NextRequest) {
     key: idempotencyKey,
     endpoint: "admin-empresa:ingresar-base",
     uid: apiUser.uid,
-    handler: async () => {
+    handler: async (marca) => {
       try {
         const result = await ingresarBaseAdminEmpresa(
           db,
           apiUser.empresaId,
           apiUser.uid,
-          monto
+          monto,
+          marca
         );
         return { status: 200, payload: { ok: true, cajaAdmin: result.cajaAdmin } };
       } catch (e) {

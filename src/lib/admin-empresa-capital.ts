@@ -2,6 +2,7 @@
  * Capital del administrador de empresa (rol adminEmpresa): ingreso externo a cajaAdmin.
  */
 
+import type { MarcaCommit } from "@/lib/financial-idempotency";
 import type { Firestore } from "firebase-admin/firestore";
 import { Timestamp } from "firebase-admin/firestore";
 import {
@@ -33,7 +34,8 @@ export async function ingresarBaseAdminEmpresa(
   db: Firestore,
   empresaId: string,
   adminUid: string,
-  monto: number
+  monto: number,
+  marca?: MarcaCommit
 ): Promise<{ cajaAdmin: number }> {
   if (monto <= 0) throw new Error("El monto debe ser mayor a 0");
 
@@ -87,6 +89,8 @@ export async function ingresarBaseAdminEmpresa(
         operationId: `ingreso-base:${ingresoRef.id}`,
       },
     ]);
+
+    marca?.(tx, { ok: true, cajaAdmin: cajaNueva });
   });
 
   if (ledgerOperationIds.length > 0) {

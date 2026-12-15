@@ -68,9 +68,9 @@ async function postHandler(request: NextRequest) {
     key: idempotencyKey,
     endpoint: "jefe:invertir",
     uid: apiUser.uid,
-    handler: async () => {
+    handler: async (marca) => {
       try {
-        const doc = await ajustarCapital(db, apiUser.uid, monto);
+        const doc = await ajustarCapital(db, apiUser.uid, monto, marca);
         return { status: 200, payload: jsonDoc(doc) };
       } catch (e) {
         return {

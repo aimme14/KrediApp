@@ -71,9 +71,15 @@ async function postHandler(request: NextRequest) {
     key: idempotencyKey,
     endpoint: "jefe:transferir-base-admin",
     uid: apiUser.uid,
-    handler: async () => {
+    handler: async (marca) => {
       try {
-        const doc = await transferirBaseEmpresaAAdmin(db, apiUser.uid, adminUid, monto);
+        const doc = await transferirBaseEmpresaAAdmin(
+          db,
+          apiUser.uid,
+          adminUid,
+          monto,
+          marca
+        );
         return { status: 200, payload: jsonDoc(doc) };
       } catch (e) {
         const msg = e instanceof Error ? e.message : "Error al registrar la inversión";

@@ -12,6 +12,7 @@ import {
   USUARIOS_SUBCOLLECTION,
 } from "@/lib/empresas-db";
 import { computeCapitalTotalRutaDesdeSaldos } from "@/lib/capital-formulas";
+import type { MarcaCommit } from "@/lib/financial-idempotency";
 import { upsertCapitalRutaSnapshot } from "@/lib/capital-ruta-snapshot";
 
 function round2(n: number): number {
@@ -64,7 +65,8 @@ export async function asignarBaseCajaRutaAEmpleado(
   adminUid: string,
   rutaId: string,
   empleadoUid: string,
-  monto: number
+  monto: number,
+  marca?: MarcaCommit
 ): Promise<AsignarBaseRutaEmpleadoResult> {
   if (!empresaId || !rutaId || !empleadoUid) {
     throw new Error("Datos incompletos");
@@ -158,6 +160,8 @@ export async function asignarBaseCajaRutaAEmpleado(
       capitalTotal,
       ultimaActualizacion: now,
     });
+
+    marca?.(tx, { cajaRuta, cajasEmpleados, baseTrabajador });
 
     return { cajaRuta, cajasEmpleados, baseTrabajador };
   });
