@@ -12615,6 +12615,25 @@ a.admin-inicio-link-btn {
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
+.ruta-dia-item-acciones {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+.ruta-dia-historial-btn {
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--card-border);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ruta-dia-historial-btn:hover {
+  background: var(--input-bg);
+}
 .ruta-dia-badge.estado-pagada { background: #f0fdf4; color: #16a34a; }
 .ruta-dia-badge.estado-activo { background: #fffbeb; color: #d97706; }
 .ruta-dia-badge.estado-alerta { background: #fff7ed; color: #ea580c; }

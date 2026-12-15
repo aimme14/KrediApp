@@ -91,6 +91,8 @@ type Props = {
   filtroLabel: string;
   emptySinClientesMsg: string;
   onSelectGrupo: (grupo: ClienteRutaGrupo) => void;
+  /** Si se pasa, las filas liquidadas muestran el botón «Historial». */
+  onVerHistorial?: (grupo: ClienteRutaGrupo) => void;
 };
 
 export function RutaDiaClientesLista({
@@ -102,6 +104,7 @@ export function RutaDiaClientesLista({
   filtroLabel,
   emptySinClientesMsg,
   onSelectGrupo,
+  onVerHistorial,
 }: Props) {
   const { gruposPasaMasTarde, gruposPorPrioridad } = useMemo(() => {
     const grupos: Record<number, ClienteRutaGrupo[]> = {
@@ -237,7 +240,19 @@ export function RutaDiaClientesLista({
             <span className="ruta-dia-item-sub">
               {subtituloParts.join(" · ") || grupo.zona || "—"}
             </span>
-            <span className={`ruta-dia-badge estado-${estadoFirst}`}>{badgeLabel}</span>
+            <span className="ruta-dia-item-acciones">
+              {liquidado && onVerHistorial ? (
+                <button
+                  type="button"
+                  className="ruta-dia-historial-btn"
+                  onClick={() => onVerHistorial(grupo)}
+                  aria-label={`Ver historial de pagos de ${grupo.clienteNombre}`}
+                >
+                  Historial
+                </button>
+              ) : null}
+              <span className={`ruta-dia-badge estado-${estadoFirst}`}>{badgeLabel}</span>
+            </span>
           </div>
         </div>
       </li>
